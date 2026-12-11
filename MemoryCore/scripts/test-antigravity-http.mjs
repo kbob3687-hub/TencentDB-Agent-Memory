@@ -75,7 +75,7 @@ async function call(url, path, key, body, internal = false) {
   if (envelope.code !== 0) throw Error(path + ' ' + envelope.code + ' ' + envelope.message);
   return envelope.data;
 }
-export async function withNativeTestbed({ startKnowledge, verify } = {}) {
+export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}) {
   const work = await mkdtemp(join(tmpdir(), 'tdam-smoke-'));
   const children = [];
   children.enqueued = new Set();
@@ -94,7 +94,9 @@ export async function withNativeTestbed({ startKnowledge, verify } = {}) {
     const core = 'http://127.0.0.1:' + corePort;
     const cfg = join(work, 'core.yaml');
     const yaml = await readFile(join(repo, 'MemoryCore/tdai-gateway.standalone.yaml'), 'utf8');
-    await writeFile(cfg, yaml.replace('https://api.openai.com/v1', 'http://127.0.0.1:1/v1'));
+    if (testLlm && (new URL(testLlm).hostname !== '127.0.0.1' || new URL(testLlm).protocol !== 'http:'))
+      throw Error('The extraction smoke test expects a local inference server on 127.0.0.1');
+    await writeFile(cfg, yaml.replace('https://api.openai.com/v1', testLlm || 'http://127.0.0.1:1/v1'));
     await launch(
       'MemoryCore',
       'src/gateway/server.ts',

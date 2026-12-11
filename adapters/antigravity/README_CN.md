@@ -5,13 +5,13 @@
 需要 Node.js 24、已安装的 `agy`，以及启用原生协议的 Panel／Core。业务凭据通过环境变量 `TDAI_USER_KEY` 提供。解压候选包后，从插件目录执行以下命令。工作区路径用于选择安装位置与用户私有档案；省略 `--workspace` 则使用用户级安装。
 
 ```sh
-node src/manage.mjs install --workspace .
-node src/manage.mjs setup --workspace . --panel https://panel.example.org --service INSTANCE --team TEAM --agent AGENT
-node src/manage.mjs doctor --workspace .
-node src/manage.mjs status --workspace .
+node src/manage.mjs install --workspace PROJECT
+node src/manage.mjs setup --workspace PROJECT --panel https://panel.example.org --service INSTANCE --team TEAM --agent AGENT
+node src/manage.mjs doctor --workspace PROJECT
+node src/manage.mjs status --workspace PROJECT
 ```
 
-在这组示例中，将 `.` 换成实际项目目录。安装目标应位于解压目录之外。setup 默认启用记忆召回和对话采集。使用 `--no-recall`、`--no-capture` 分别关闭，使用 `--skill` 启用 Skill 采集，包含已验证的文件读取调用参数和结果。重新运行 setup 可调整设置。凭据来自进程环境，档案只保存目标与开关。升级使用新包的 `node src/manage.mjs upgrade --workspace PROJECT`，卸载使用 `uninstall`，确认记录保存在用户状态目录中。
+在这组示例中，将 `PROJECT` 换成实际项目目录。安装目标应位于解压目录之外。setup 默认启用记忆召回和对话采集。使用 `--no-recall`、`--no-capture` 分别关闭，使用 `--skill` 启用 Skill 采集，包含已验证的文件读取调用参数和结果。重新运行 setup 可调整设置。凭据来自进程环境，档案只保存目标与开关。升级使用新包的 `node src/manage.mjs upgrade --workspace PROJECT`，卸载使用 `uninstall`，确认记录保存在用户状态目录中。
 
 新会话启动时，Hook 注入当前目标的画像、场景和资产目录；每轮首个模型调用取得相关 L1 和可见 Skill。注入有长度上限，读取失败时宿主继续运行。stdio 服务 `mem` 的只读工具如下。
 
@@ -120,4 +120,25 @@ node adapters/antigravity/test/smoke.mjs --fixture
 node adapters/antigravity/test/smoke.mjs --mongo
 ```
 
-第二条命令使用隔离的 MongoDB 副本集保存绑定和去重记录，L0 数据面仍使用本地 SQLite。第二天继续验收四类资产的完整读取、插件侧 Skill 采集及管理命令。
+第二条命令使用隔离的 MongoDB 副本集保存绑定和去重记录，L0 数据面仍使用本地 SQLite。
+
+
+## 第二天验收记录
+
+Windows 上用 `agy 1.5.29` 和 Node.js 24，从空用户目录、含空格的工作区分别安装与升级 0.2.0。Panel 原生协议版本为 1。宿主为 `tdam_mem` 生成了 9 份工具定义，与 stdio 服务声明一致。11 次工具调用覆盖全部工具，含 Skill 正文和附件、Wiki 的 `guide.md` 及 CodeGraph 中 `colors.ts:2` 的调用方 `paint`。两位同团队用户实测了共享 Chat Memory 的读取、对源 Agent 的写入拒绝，以及撤销共享后的读取拒绝。[工具调用与宿主清单](test/evidence/day-two-tools.json)
+
+两个真实 CLI 会话使用一个独立 Agent。第一场的原生 Stop 保存了冰川蓝项目约定。Core 使用本机 Qwen2.5-1.5B-Instruct 提炼 L1，测试按记录 ID、Agent ID 和第一场会话 ID 核对了入库来源。第二场的 PreInvocation 注入了这条约定。两个宿主回合都在模型生成回复前通过测试 Hook 结束。[跨会话原始记录](test/evidence/day-two-recall.json)
+
+用同一份桌面日志先在线写 Chat Memory，再补导 Skill，随后 sync、重复导入并更换客户端确认库再重放。最终 L0 有 2 条消息，Skill 归档包含 2 对文件读取调用和结果。预演在无服务凭据的环境下完成，未创建本地确认库。
+
+从仓库根目录运行以下验收。完整资产验收需要安装 MemoryCore、MemoryPanel、MemoryKnowledge 的依赖。Knowledge 进程使用与本地 better-sqlite3 构建版本匹配的 Node，可用 `KNOWLEDGE_TEST_NODE` 指定。设置 `TDAI_TEST_CANDIDATE_DIR` 可从解压的候选包安装。设置 `TDAI_TEST_HOST_DISCOVERY=true` 可同时检查原生 CLI 发现的工具。
+
+```sh
+python adapters/antigravity/package.py dist
+agy plugin validate dist/tdam-0.2.0-COMMIT.zip --strict
+node --test adapters/antigravity/test/transcript.test.mjs adapters/antigravity/test/candidate.test.mjs
+node adapters/antigravity/test/smoke.mjs --day2
+node adapters/antigravity/test/smoke.mjs --model-recall
+```
+
+打包命令输出 Git 提交、ZIP 路径和 SHA-256。将 `COMMIT` 换为该命令输出的 12 位提交前缀。`--day2` 在离线服务中预置 L1 以复验读取和工具契约。`--model-recall` 使用真实推理和独立会话，需要将 `TDAI_TEST_LLM_BASE_URL` 指向本机兼容 OpenAI 的推理服务，例如 `http://127.0.0.1:8081/v1`，模型服务须接受测试配置的 `gpt-4o` 模型别名。

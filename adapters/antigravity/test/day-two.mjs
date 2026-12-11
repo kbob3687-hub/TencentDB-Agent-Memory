@@ -51,7 +51,10 @@ export async function dayTwo({
     '.system_generated/logs/transcript_full.jsonl',
   );
   await mkdir(join(log, '..'), { recursive: true });
-  await copyFile(join(repo, 'adapters/antigravity/test/fixtures/desktop-multitool/transcript-1.jsonl'), log);
+  await copyFile(
+    join(repo, 'adapters/antigravity/test/fixtures/desktop-multitool/transcript-1.jsonl'),
+    log,
+  );
   await cli('setup', '--workspace', workspace); // Live capture starts with Chat Memory only.
   const event = {
     conversationId: session,
@@ -96,7 +99,8 @@ export async function dayTwo({
   assert.equal(JSON.parse(await cli('flush', '--session', session)).status, 'empty');
   const backfill = JSON.parse(await importer('--extract', 'skill'));
   assert.equal(backfill.sessions[0].confirmed, 4);
-  const repeated = JSON.parse(await importer('--extract', 'both'));
+  const repeated = JSON.parse(await cli('sync', '--session', session, '--extract', 'both'));
+  assert.equal(JSON.parse(await importer('--extract', 'both')).sessions[0].skipped, 6);
   assert.equal(repeated.sessions[0].skipped, 6);
   const freshCache = join(home, 'replay');
   const secondEnv = { ...env, TDAI_AGY_STATE_DIR: freshCache };
@@ -260,14 +264,33 @@ export async function dayTwo({
     const dir = join(home, '.gemini', 'antigravity-cli', 'mcp', 'tdam_mem');
     await cli('install');
     const gate = join(workspace, 'finish.cjs');
-    await writeFile(gate, 'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({terminationBehavior:"terminate",injectSteps:[{errorMessage:{userMessage:"Discovery complete."}}]})));');
-    await writeFile(join(workspace, '.agents/hooks.json'), JSON.stringify({
-      discovery: { PreInvocation: [{ type: 'command', command: 'node "' + gate + '"', timeout: 5 }] },
-    }));
-    await command('agy', ['--print', 'Check plugin discovery.', '--output-format', 'json', '--print-timeout', '45s']);
-    const schemas = await Promise.all((await readdir(dir)).filter(f => f.endsWith('.json')).map(async file =>
-      JSON.parse(await readFile(join(dir, file), 'utf8'))));
-    evidence.hostTools = schemas.map(t => t.name).sort();
+    await writeFile(
+      gate,
+      'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({terminationBehavior:"terminate",injectSteps:[{errorMessage:{userMessage:"Discovery complete."}}]})));',
+    );
+    await writeFile(
+      join(workspace, '.agents/hooks.json'),
+      JSON.stringify({
+        discovery: { PreInvocation: [{ type: 'command', command: 'node "' + gate + '"', timeout: 5 }] },
+      }),
+    );
+    await assert.rejects(
+      command('agy', [
+        '--print',
+        'Check plugin discovery.',
+        '--output-format',
+        'json',
+        '--print-timeout',
+        '45s',
+      ]),
+      (error) => JSON.parse(error.stdout || '{}').error === 'Discovery complete.',
+    );
+    const schemas = await Promise.all(
+      (await readdir(dir))
+        .filter((f) => f.endsWith('.json'))
+        .map(async (file) => JSON.parse(await readFile(join(dir, file), 'utf8'))),
+    );
+    evidence.hostTools = schemas.map((t) => t.name).sort();
     assert.deepEqual(evidence.hostTools, [...names].sort());
     await cli('uninstall');
     console.log('PASS actual agy CLI tool catalog:', evidence.hostTools.join(', '));

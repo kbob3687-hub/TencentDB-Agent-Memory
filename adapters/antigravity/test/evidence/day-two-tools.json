@@ -1,0 +1,110 @@
+{
+  "tools": [
+    "status",
+    "mem_find",
+    "chat_find",
+    "scene_read",
+    "skill_find",
+    "skill_read",
+    "kb_list",
+    "kb_tools",
+    "kb_read"
+  ],
+  "calls": [
+    {
+      "name": "status",
+      "args": {},
+      "text": "{\"session_id\":\"agy-053872e0-397b-bc1e-b79a-897b796784df\",\"team_id\":\"team-5ox7exxgf8\",\"agent_id\":\"agt-5ox73r4ml5\",\"protocol_version\":1,\"capabilities\":[\"context\",\"capture/append\",\"assets/query\",\"skill/flush\"]}"
+    },
+    {
+      "name": "mem_find",
+      "args": {
+        "query": "glacier"
+      },
+      "text": "{\"items\":[{\"id\":\"4c34ad33-e01c-44e5-a1e7-bdde1a67dbe7\",\"type\":\"fact\",\"content\":\"Use glacier blue.\",\"version\":0,\"team_id\":\"team-5ox7exxgf8\",\"user_id\":\"usr-5ox741sy8c\",\"agent_id\":\"agt-5ox73r4ml5\",\"task_id\":\"\",\"created_at\":null,\"updated_at\":null,\"score\":9.99999000001e-7}]}"
+    },
+    {
+      "name": "chat_find",
+      "args": {
+        "query": "glacier"
+      },
+      "text": "{\"messages\":[{\"id\":\"msg-c47be794cdc344f3b24e7314652e9b55\",\"role\":\"user\",\"content\":\"Use glacier blue.\",\"timestamp\":\"2026-12-11T07:41:18.237Z\",\"score\":0.3883865075592566},{\"id\":\"msg-2ce209a675014784b0fbc6f96ff17662\",\"role\":\"assistant\",\"content\":\"glacier blue\\nhexagon\",\"timestamp\":\"2026-12-11T07:41:58.203Z\",\"score\":0.3883865075592566}]}"
+    },
+    {
+      "name": "scene_read",
+      "args": {
+        "path": "colors.md"
+      },
+      "text": "{\"path\":\"colors.md\",\"content\":\"-----META-START-----\\ncreated: 2026-12-11T07:42:25.418Z\\nupdated: 2026-12-11T07:42:25.418Z\\n-----META-END-----\\n\\nUse glacier blue.\",\"version\":0,\"team_id\":\"team-5ox7exxgf8\",\"agent_id\":\"agt-5ox73r4ml5\",\"created_at\":\"2026-12-11T07:42:25.418Z\",\"updated_at\":\"2026-12-11T07:42:25.418Z\"}"
+    },
+    {
+      "name": "skill_find",
+      "args": {
+        "query": "glacier"
+      },
+      "text": "[{\"asset_id\":\"skl-v3GB9cUa3qGH\",\"asset_type\":\"skill\",\"name\":\"glacier-guide\",\"description\":null,\"status\":\"active\",\"visibility\":\"private\",\"injection_mode\":\"summary\",\"priority\":50,\"created_at\":\"2026-12-11T07:42:22.738Z\"}]"
+    },
+    {
+      "name": "skill_read",
+      "args": {
+        "asset_id": "skl-v3GB9cUa3qGH"
+      },
+      "text": "{\"skill_id\":\"skl-v3GB9cUa3qGH\",\"name\":\"glacier-guide\",\"description\":\"Glacier color guide\",\"version\":1,\"is_head\":true,\"status\":\"active\",\"owner_user_id\":\"usr-5ox741sy8c\",\"owner_agent_id\":\"agt-5ox73r4ml5\",\"team_id\":\"team-5ox7exxgf8\",\"task_id\":\"default\",\"created_at_ms\":1796974942735,\"updated_at_ms\":1796974942735,\"content_hash\":\"b4f679039dd46796343090e1147859a5\",\"storage_dir\":\"skills/skl-v3GB9cUa3qGH/v1\",\"content\":\"---\\nname: glacier-guide\\ndescription: Glacier color guide\\n---\\n# Glacier guide\\nUse glacier blue.\",\"manifest\":[{\"path\":\"references/tone.txt\",\"size_bytes\":12,\"mime_type\":\"text/plain\",\"is_executable\":false}]}"
+    },
+    {
+      "name": "skill_read",
+      "args": {
+        "asset_id": "skl-v3GB9cUa3qGH",
+        "path": "references/tone.txt"
+      },
+      "text": "{\"path\":\"references/tone.txt\",\"content\":\"glacier blue\",\"encoding\":\"utf-8\",\"size_bytes\":12,\"mime_type\":\"text/plain\",\"version\":1}"
+    },
+    {
+      "name": "kb_list",
+      "args": {},
+      "text": "[{\"asset_id\":\"wiki-wiqp10rk\",\"asset_type\":\"llm_wiki\",\"name\":\"llm_wiki\",\"description\":null,\"status\":\"draft\",\"visibility\":\"team\",\"injection_mode\":\"summary\",\"priority\":50,\"created_at\":\"2026-12-11T07:42:23.219Z\"},{\"asset_id\":\"cg-4qp0gdbb\",\"asset_type\":\"code_graph\",\"name\":\"code_graph\",\"description\":null,\"status\":\"draft\",\"visibility\":\"team\",\"injection_mode\":\"summary\",\"priority\":50,\"created_at\":\"2026-12-11T07:42:23.455Z\"}]"
+    },
+    {
+      "name": "kb_tools",
+      "args": {
+        "asset_id": "cg-4qp0gdbb"
+      },
+      "text": "{\"knowledge_id\":\"cg-4qp0gdbb\",\"type\":\"code-graph\",\"name\":\"https://example.invalid/colors.git\",\"summary\":null,\"status\":\"ready\",\"tools\":[{\"name\":\"get_info\",\"description\":\"获取 code-graph 元信息（仓库名、状态、统计等）。\",\"params\":{}},{\"name\":\"search\",\"description\":\"按名称快速搜索符号，只返回位置（不含源码）。想直接拿到源码/理解某块代码，请改用 explore。\",\"params\":{\"query\":{\"type\":\"string\",\"required\":true,\"description\":\"符号名或部分名称（如 \\\"auth\\\"、\\\"signIn\\\"、\\\"UserService\\\"）\"},\"kind\":{\"type\":\"string\",\"required\":false,\"enum\":[\"function\",\"method\",\"class\",\"interface\",\"type\",\"variable\",\"route\",\"component\"],\"description\":\"按节点类型过滤。省略则搜索全部类型（不要传 \\\"any\\\"/\\\"symbol\\\"/\\\"file\\\"，这些不是合法值，会导致零结果）。\"},\"limit\":{\"type\":\"integer\",\"required\":false,\"default\":10,\"description\":\"返回结果数上限\"}}},{\"name\":\"explore\",\"description\":\"【首选工具】几乎任何问题都先用它：X 怎么工作、架构、定位 bug、某处在哪。一次调用即按文件分组返回相关符号的完整源码（等价于 Read，返回的文件不要再重复读）。query 可以是自然语言问题，也可以是一组符号/文件名。通常一次就够，无需再 search/get_node/读文件。\",\"params\":{\"query\":{\"type\":\"string\",\"required\":true,\"description\":\"要探索的符号名、文件名或简短代码词（如 \\\"AuthService loginUser session-manager\\\"）。可先用 search 找到相关名称。\"},\"maxFiles\":{\"type\":\"integer\",\"required\":false,\"default\":12,\"description\":\"最多返回源码的文件数（默认 12）\"}}},{\"name\":\"callers\",\"description\":\"列出调用 <symbol> 的函数。想看完整调用流程请用 explore。\",\"params\":{\"symbol\":{\"type\":\"string\",\"required\":true,\"description\":\"要查调用者的函数/方法/类名\"},\"limit\":{\"type\":\"integer\",\"required\":false,\"default\":20,\"description\":\"返回结果数上限（默认 20）\"}}},{\"name\":\"callees\",\"description\":\"列出 <symbol> 调用的函数。想看完整调用流程请用 explore。\",\"params\":{\"symbol\":{\"type\":\"string\",\"required\":true,\"description\":\"要查被调用者的函数/方法/类名\"},\"limit\":{\"type\":\"integer\",\"required\":false,\"default\":20,\"description\":\"返回结果数上限（默认 20）\"}}},{\"name\":\"impact\",\"description\":\"列出修改 <symbol> 会影响到的符号。重构前先用它评估影响面。\",\"params\":{\"symbol\":{\"type\":\"string\",\"required\":true,\"description\":\"要做影响分析的符号名\"},\"depth\":{\"type\":\"integer\",\"required\":false,\"default\":2,\"description\":\"依赖遍历层数（默认 2）\"}}},{\"name\":\"node\",\"description\":\"【explore 之后的次选】获取单个符号的完整信息：位置、签名、调用链、以及逐字源码（includeCode=true）。名称有重载/多定义时会一次返回全部匹配定义的完整 body；可用 file/line 精确定位某个重载。需要多个相关符号或完整流程时请用 explore。\",\"params\":{\"symbol\":{\"type\":\"string\",\"required\":true,\"description\":\"要查详情的符号名\"},\"includeCode\":{\"type\":\"boolean\",\"required\":false,\"default\":false,\"description\":\"是否包含完整源码（默认 false 以节省上下文）\"},\"file\":{\"type\":\"string\",\"required\":false,\"description\":\"可选：用文件路径/文件名消歧重载（如 \\\"harness.rs\\\"）\"},\"line\":{\"type\":\"integer\",\"required\":false,\"description\":\"可选：用行号消歧到该位置附近的定义\"}}},{\"name\":\"status\",\"description\":\"索引健康检查（文件/节点/边数量）。除非排查问题，一般不需要。\",\"params\":{}},{\"name\":\"files\",\"description\":\"索引到的文件树，含语言与符号数。查看项目结构比 Glob 更快。\",\"params\":{\"path\":{\"type\":\"string\",\"required\":false,\"description\":\"按目录前缀过滤（如 \\\"src/components\\\"），不传则返回全部\"},\"pattern\":{\"type\":\"string\",\"required\":false,\"description\":\"按 glob 模式过滤（如 \\\"*.tsx\\\"、\\\"**/*.test.ts\\\"）\"},\"format\":{\"type\":\"string\",\"required\":false,\"default\":\"tree\",\"enum\":[\"tree\",\"flat\",\"grouped\"],\"description\":\"输出格式：tree（层级，默认）、flat（平铺列表）、grouped（按语言分组）\"}}}]}"
+    },
+    {
+      "name": "kb_read",
+      "args": {
+        "asset_id": "wiki-wiqp10rk",
+        "tool": "read_page",
+        "params": {
+          "refs": [
+            "guide.md"
+          ]
+        }
+      },
+      "text": "{\"items\":[{\"ref\":\"guide.md\",\"content\":\"---\\nlocked: true\\n---\\n# Convention\\nUse glacier blue.\"}]}"
+    },
+    {
+      "name": "kb_read",
+      "args": {
+        "asset_id": "cg-4qp0gdbb",
+        "tool": "callers",
+        "params": {
+          "symbol": "chooseColor"
+        }
+      },
+      "text": "{\"text\":\"**Callers of chooseColor (1 found)**\\n\\n- paint (function) - colors.ts:2\",\"isError\":false}"
+    }
+  ],
+  "hostTools": [
+    "chat_find",
+    "kb_list",
+    "kb_read",
+    "kb_tools",
+    "mem_find",
+    "scene_read",
+    "skill_find",
+    "skill_read",
+    "status"
+  ]
+}

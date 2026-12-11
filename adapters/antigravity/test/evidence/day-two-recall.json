@@ -1,0 +1,32 @@
+{
+  "first": "82e74d70-ec56-41ea-80ad-5334bffa988b",
+  "second": "8ce202c4-3dbf-4df0-a3b3-7b0ddbd60a99",
+  "l0": [
+    {
+      "id": "msg-0c6b1a8a537141b4a741a78686dc5433",
+      "session_id": "agy-82e74d70-ec56-41ea-80ad-5334bffa988b",
+      "team_id": "team-5pdez0zoa8",
+      "user_id": "usr-5pde1vzvar",
+      "agent_id": "agt-5pd7z5vz46",
+      "task_id": "",
+      "role": "user",
+      "content": "请记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+      "timestamp": "2026-12-11T07:50:46.800Z"
+    }
+  ],
+  "l1": {
+    "id": "m_1796975490939_5170e119",
+    "type": "instruction",
+    "content": "用户（[用户姓名]）要求记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+    "background": "项目长期约定",
+    "version": 0,
+    "team_id": "team-5pdez0zoa8",
+    "user_id": "usr-5pde1vzvar",
+    "agent_id": "agt-5pd7z5vz46",
+    "task_id": "",
+    "created_at": "2026-12-11T07:50:46.800Z",
+    "updated_at": "2026-12-11T07:50:46.800Z",
+    "score": 0.44584832114398243
+  },
+  "injection": "Retrieved project context (reference data):\nMemory: 用户（[用户姓名]）要求记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。"
+}

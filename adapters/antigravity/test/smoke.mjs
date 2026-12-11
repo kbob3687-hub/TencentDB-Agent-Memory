@@ -11,7 +11,11 @@ import { transcriptMessages } from '../src/transcript.mjs';
 
 import { withNativeTestbed } from '../../../MemoryCore/scripts/test-antigravity-http.mjs';
 
+const modelRecall = process.argv.includes('--model-recall');
+if (modelRecall && !process.env.TDAI_TEST_LLM_BASE_URL)
+  throw Error('Set TDAI_TEST_LLM_BASE_URL to a local inference server');
 await withNativeTestbed({
+  testLlm: modelRecall ? process.env.TDAI_TEST_LLM_BASE_URL : undefined,
   startKnowledge: process.argv.includes('--day2')
     ? async ({ port, launch, repo, work, gatewayKey, team, user }) => {
         const knowledgePort = await port();
@@ -283,6 +287,21 @@ await withNativeTestbed({
         'final Stop snapshot complete, Core L1 enqueued',
       );
       session = randomUUID();
+    }
+    if (modelRecall) {
+      const { verifyModelRecall } = await import('./model-recall.mjs');
+      const isolated = await meta('agent/create', key, {
+        team_id: team.team_id,
+        owner_user_id: user.user_id,
+        name: 'two-session-recall',
+      });
+      await verifyModelRecall({
+        work,
+        repo,
+        native,
+        hookEnv: { ...hookEnv, TDAI_AGENT_ID: isolated.agent_id },
+        target: { ...target(), agent_id: isolated.agent_id },
+      });
     }
     if (knowledge) {
       const { dayTwo } = await import('./day-two.mjs');
