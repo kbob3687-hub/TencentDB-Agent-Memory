@@ -29,6 +29,8 @@ with ZipFile(path, "w") as archive:
         }:
             continue
         info = ZipInfo(rel)
+        # Use the same Unix-style header on all three build hosts.
+        info.create_system = 3
         info.external_attr = 0o100644 << 16
         archive.writestr(info, git("show", f"{commit}:{source}"), ZIP_DEFLATED)
 print(json.dumps({"file": str(path.resolve()), "commit": commit, "version": manifest["version"],
