@@ -113,4 +113,33 @@ describe('Antigravity native boundaries', () => {
     expect(upstream.mock.calls.filter(([path]) => path === '/v3/skill/files/read')).toHaveLength(1);
     expect(JSON.stringify(log.mock.calls)).not.toContain('private-attachment');
   });
+
+  it('only dispatches a registered read with matching params on the currently bound knowledge asset', async () => {
+    const { upstream, request } = panel();
+    const asset = { asset_id: 'wiki-1', asset_type: 'llm_wiki' };
+    let bound = true;
+    upstream.mockImplementation((path) => {
+      if (path === '/v3/native/antigravity/assets/query') {
+        return bound ? response(asset) : response(null, 403, 'ASSET_NOT_BOUND');
+      }
+      if (path === '/v3/tools/list') return response({
+        knowledge_id: asset.asset_id,
+        tools: [{ name: 'read_page', params: { refs: { type: 'array', required: true } } }],
+      });
+      return response({ content: 'page' });
+    });
+    const read = (params: object, tool = 'read_page') =>
+      request('assets/query', { operation: 'kb.read', asset_id: asset.asset_id, tool, params });
+    expect((await read({ refs: ['guide.md'] })).status).toBe(200);
+    expect((await read({}, 'delete')).status).toBe(400);
+    expect((await read({})).status).toBe(400);
+    expect((await read({ refs: [false] })).status).toBe(400);
+    expect((await read({ refs: ['a'], knowledge_id: 'other' })).status).toBe(400);
+    bound = false;
+    expect((await read({ refs: ['guide.md'] })).status).toBe(403);
+    const calls = upstream.mock.calls.filter(([path]) => path === '/v3/tools/call');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toEqual({ knowledge_id: 'wiki-1', tool_name: 'read_page', params: { refs: ['guide.md'] } });
+    expect(calls[0][2].get('X-Tdai-Service-Id')).toBe('one');
+  });
 });

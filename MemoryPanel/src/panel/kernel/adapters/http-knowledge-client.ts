@@ -10,6 +10,7 @@
 import { CoreUpstreamError } from '../../domain/errors.js';
 import type {
   KnowledgeClientPort,
+  ReadToolCatalog,
   WikiDetail,
   WikiListResult,
   WikiIngestResult,
@@ -104,7 +105,7 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     }
   }
 
-  listReadTools(id: string): Promise<{tools: Array<{name: string}>}> {
+  listReadTools(id: string): Promise<ReadToolCatalog> {
     return this.post('/v3/tools/list', { knowledge_id: id });
   }
 

@@ -43,6 +43,7 @@ import type { MetaEnvelope } from "../../kernel/envelope.js";
 import { MAX_IMPORTED_AGENTS } from "../../domain/chat-memory-governance.js";
 import { newExternalAssetId } from "../../domain/asset-id.js";
 import { fetchAllMetaListItems } from "./knowledge/common.js";
+import { validReadParams } from "./knowledge/read-params.js";
 
 /**
  * 归一化详情页时间筛选器传来的 time_start / time_end。
@@ -161,10 +162,11 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
         if (asset.asset_type !== "llm_wiki" && asset.asset_type !== "code_graph") return respondControlError(c, 400, "EXPECTED_KNOWLEDGE");
         const client = deps.knowledgeClientFactory(ctx.instanceId);
         const catalog = await client.listReadTools(asset.asset_id);
+        if (catalog.knowledge_id !== asset.asset_id) return respondControlError(c, 502, "INVALID_KNOWLEDGE_CATALOG");
         if (action === "kb.tools") return respondEnvelope(c, okEnvelope(c, catalog));
-        if (typeof body.tool !== "string" || !catalog.tools.some(t => t.name === body.tool) ||
-            !body.params || typeof body.params !== "object" || Array.isArray(body.params)) return respondControlError(c, 400, "INVALID_KNOWLEDGE_TOOL");
-        const data = await client.callReadTool(asset.asset_id, body.tool, body.params as Record<string, unknown>);
+        const tool = catalog.tools.find(t => t.name === body.tool);
+        if (!tool || !validReadParams(tool.params, body.params)) return respondControlError(c, 400, "INVALID_KNOWLEDGE_TOOL");
+        const data = await client.callReadTool(asset.asset_id, tool.name, body.params);
         return respondEnvelope(c, okEnvelope(c, data));
       }
       const response = await native({
