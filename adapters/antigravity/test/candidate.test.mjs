@@ -13,7 +13,7 @@ import { post } from '../src/client.mjs';
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 test('incompatible Node runtimes get actionable diagnostics without breaking the Hook protocol', () => {
   for (const flags of [
-    ['--no-experimental-sqlite'],
+    process.versions.node.startsWith('20.') ? [] : ['--no-experimental-sqlite'],
     ['--import', 'data:text/javascript,Map.groupBy=undefined'],
   ]) {
     const run = (script, ...args) => spawnSync(process.execPath, [...flags, join(src, script), ...args], {
