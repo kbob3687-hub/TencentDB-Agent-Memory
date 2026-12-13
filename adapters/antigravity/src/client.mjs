@@ -7,9 +7,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export const stateDir = process.env.TDAI_AGY_STATE_DIR || join(homedir(), '.tdam', 'antigravity');
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-export function profilePath(workspace) {
+export function profilePath(workspace, directory = stateDir) {
   const key = workspace ? createHash('sha256').update(resolve(workspace)).digest('hex') : 'default';
-  return join(stateDir, 'profiles', key + '.json');
+  return join(directory, 'profiles', key + '.json');
 }
 // Keep the configured deadline below the command timeout in hooks.json.
 export function readBudgets(startup = 3000, turn = 2000) {
@@ -21,7 +21,7 @@ export function readBudgets(startup = 3000, turn = 2000) {
   return { startupTimeoutMs: validate(startup, 7000), turnTimeoutMs: validate(turn, 4500) };
 }
 
-export async function profile(workspace, { local = false } = {}) {
+export async function profile(workspace, { local = false, env = process.env } = {}) {
   // Match setup's canonical path even when the host uses a junction or symlink.
   if (workspace) {
     try {
@@ -31,8 +31,9 @@ export async function profile(workspace, { local = false } = {}) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
+  const directory = env.TDAI_AGY_STATE_DIR || stateDir;
   let saved = {};
-  for (const file of new Set([profilePath(workspace), profilePath()])) {
+  for (const file of new Set([profilePath(workspace, directory), profilePath(undefined, directory)])) {
     try {
       saved = JSON.parse(await readFile(file, 'utf8'));
       break;
@@ -40,8 +41,8 @@ export async function profile(workspace, { local = false } = {}) {
       if (err.code !== 'ENOENT') throw err;
     }
   }
-  const env = process.env;
   const cfg = {
+    directory,
     panel: env.TDAI_PANEL_URL || saved.panel,
     key: env.TDAI_USER_KEY,
     service: env.TDAI_SERVICE_ID || saved.service,

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ADAPTERS, resolveSource } from '../../../agents/asset-import.ts';
 import { DEFAULT_SUPPORTED_AGENTS, isSupportedAgent } from '../../../MemoryProxy/src/supported-agents.ts';
 import { DEFAULT_SUPPORTED_AGENTS_FALLBACK } from '../../../MemoryCore/src/metadata/default-supported-agents.ts';
@@ -37,6 +37,82 @@ test('the seven existing history adapters keep explicit selection and JSONL over
     const sessions = ADAPTERS[kind].scanSessionsOverride(kind, file);
     assert.deepEqual(sessions.map((s) => s.messages.map((m) => m.content)), [['retained', 'done']], kind);
   }
+});
+
+test('CLI overrides and env files stay local to the native import, including on failure', (t) => {
+  const home = sandbox(t);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TDAI_TEAM_ID: 'prior-team',
+    TDAI_AGENT_ID: 'prior-agent', TDAI_USER_KEY: 'prior-key', PANEL_URL: 'http://localhost:8123' };
+  for (const key of ['TDAI_PANEL_URL', 'TDAI_SERVICE_ID', 'TDAI_AGY_STATE_DIR']) delete env[key];
+  const config = join(home, 'import.env');
+  writeFileSync(config, 'TDAI_SERVICE_ID=one\nTDAI_AGY_STATE_DIR=' + join(home, 'state'));
+  const probe = join(home, 'probe.mjs');
+  writeFileSync(probe, `
+    const snapshot = () => JSON.stringify(Object.entries(process.env)
+      .filter(([key]) => key.startsWith('TDAI_')).sort());
+    const before = snapshot();
+    process.on('exit', () => {
+      if (before !== snapshot()) process.stderr.write('ENV_CHANGED');
+    });
+  `);
+  const entry = fileURLToPath(new URL('../../../agents/asset-import.ts', import.meta.url));
+  for (const fail of [false, true]) {
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(probe).href, entry, '--source', 'antigravity',
+      '--env-file', config, '--team-id', 'team', '--agent-id', 'agent', '--user-key', 'override-key',
+      '--dry-run', ...(fail ? ['--sessions', 'invalid'] : [])], { env, cwd: home, encoding: 'utf8' });
+    assert.doesNotMatch(r.stderr + r.stdout, /ENV_CHANGED|prior-key|override-key/);
+    assert.equal(r.status, fail ? 1 : 0, r.stderr);
+    if (!fail) assert.deepEqual(JSON.parse(r.stdout).target, { service: 'one', team: 'team', agent: 'agent' });
+  }
+});
+
+test('native session writes and replays use the same scoped target and state as the preview', async (t) => {
+  const home = sandbox(t);
+  const id = randomUUID();
+  const logs = join(home, '.gemini', 'antigravity-ide', 'brain', id, '.system_generated/logs');
+  mkdirSync(logs, { recursive: true });
+  cpSync(new URL('./fixtures/desktop-multitool/transcript-1.jsonl', import.meta.url),
+    join(logs, 'transcript_full.jsonl'));
+  const calls = [];
+  const panel = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    calls.push([body.team_id, body.agent_id, body.task_id, req.headers['x-tdai-user-key']]);
+    const data = req.url.endsWith('/binding/resolve')
+      ? { ...body, user_id: 'alice', protocol_version: 1, capabilities: ['capture/append'] }
+      : { event_id: body.event_id, channel: body.channel, duplicate: false, record_id: body.event_id };
+    res.end(JSON.stringify({ code: 0, data }));
+  });
+  panel.listen(0, '127.0.0.1');
+  await once(panel, 'listening');
+  t.after(() => panel.close());
+  const env = {
+    ...process.env, HOME: home, USERPROFILE: home, TDAI_TEAM_ID: 'prior-team', TDAI_AGENT_ID: 'prior-agent',
+    TDAI_PANEL_URL: 'http://127.0.0.1:' + panel.address().port, TDAI_USER_KEY: 'prior-key',
+    TDAI_SERVICE_ID: 'instance', TDAI_TASK_ID: 'task',
+  };
+  delete env.TDAI_AGY_STATE_DIR;
+  const config = join(home, 'import.env');
+  const state = join(home, 'import state');
+  writeFileSync(config, 'TDAI_AGY_STATE_DIR=' + state);
+  const entry = fileURLToPath(new URL('../../../agents/asset-import.ts', import.meta.url));
+  const run = async (...args) => {
+    const { stdout } = await promisify(execFile)(process.execPath, [entry, '--source', 'antigravity',
+      '--env-file', config, '--team-id', 'team', '--agent-id', 'agent', '--user-key', 'test-override',
+      '--sessions', id, '--extract', 'memory', ...args], { env, cwd: home, windowsHide: true });
+    assert.doesNotMatch(stdout, /test-override|prior-key/);
+    return JSON.parse(stdout);
+  };
+  const preview = await run('--dry-run');
+  assert.deepEqual(preview.target, { service: 'instance', team: 'team', agent: 'agent', task: 'task' });
+  assert.equal(calls.length, 0);
+  assert.equal(existsSync(state), false);
+  assert.equal((await run()).summary.confirmed, 2);
+  assert.equal(existsSync(join(state, 'confirmed.sqlite')), true);
+  assert.equal((await run()).summary.skipped, 2);
+  assert.ok(calls.length >= 3);
+  for (const call of calls) assert.deepEqual(call, ['team', 'agent', 'task', 'test-override']);
 });
 
 test('preview distinguishes .agents from native history, detects IDE-only history, deduplicates three roots and reports invalid files', (t) => {

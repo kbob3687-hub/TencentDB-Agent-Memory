@@ -199,7 +199,7 @@ export async function archive(cfg, id, files, mode, { dry = false, retry = false
   const counts = { chat: 0, skill: 0, confirmed: 0, skipped: 0 };
   const errors = [];
   const channels = mode === 'both' ? ['chat', 'skill'] : [mode === 'memory' ? 'chat' : 'skill'];
-  const db = dry ? null : openState();
+  const db = dry ? null : openState({ directory: cfg.directory });
   try {
     const binding = !dry && target(cfg, id);
     const markers = db ? startCapture(db, cfg, binding, id, channels) : [];

@@ -21,10 +21,10 @@ export function digest(...values) {
 
 // Only writers migrate a legacy file. Once migrated, a turn can verify its
 // caller on a read-only connection without queuing behind a Stop transaction.
-export function openState({ readOnly = false } = {}) {
+export function openState({ readOnly = false, directory = stateDir } = {}) {
   const DatabaseSync = checkRuntime();
-  if (!readOnly) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(file, { readOnly });
+  if (!readOnly) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(directory, 'confirmed.sqlite'), { readOnly });
   try {
     db.exec(readOnly ? 'PRAGMA busy_timeout=150' : 'PRAGMA busy_timeout=3000');
     const { user_version } = db.prepare('PRAGMA user_version').get();

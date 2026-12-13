@@ -66,6 +66,43 @@ async function install(command, dest, workspace) {
     await rm(temp, { recursive: true, force: true });
   }
 }
+// The unified importer resolves one profile for both session and standalone Skill uploads.
+export async function importHistory(cfg, { session, all, extract, dry = false }) {
+  checkRuntime();
+  if (!!session === !!all) throw Error('Select --session UUID or --all');
+  const wanted = session?.split(',');
+  if (wanted?.some((id) => !uuid.test(id))) throw Error('Invalid conversation ID');
+  const mode = extract || 'memory';
+  if (!['memory', 'skill', 'both'].includes(mode)) throw Error('Invalid --extract');
+  const files = await logs(wanted);
+  const sessions = [];
+  const errors = [];
+  const groups = Map.groupBy(files, (file) => file.id);
+  for (const id of new Set(wanted || groups.keys())) {
+    const group = groups.get(id);
+    if (!group) {
+      errors.push({ id, message: 'Requested session log not found' });
+      continue;
+    }
+    try {
+      const paths = group.map((file) => file.path);
+      const result = await archive(cfg, id, paths, mode, { dry, retry: true });
+      sessions.push({ id, ...result.counts });
+      errors.push(...result.errors);
+    } catch (err) {
+      errors.push({ id, message: err.code || err.message });
+    }
+  }
+  const summary = { scanned: 0, confirmed: 0, skipped: 0, pending: 0, errors: errors.length };
+  for (const row of sessions) {
+    summary.scanned += row.chat + row.skill;
+    summary.confirmed += row.confirmed;
+    summary.skipped += row.skipped;
+  }
+  if (!dry) summary.pending = summary.scanned - summary.confirmed - summary.skipped;
+  return { dry_run: dry, sessions, summary, errors };
+}
+
 export async function manage(argv) {
   checkRuntime();
   const [command, ...args] = argv;
@@ -127,41 +164,9 @@ export async function manage(argv) {
     await rename(staged, file);
     return { profile: file, recall: config.recall, capture: config.capture, skill: config.skill };
   }
-  const dry = !!v['dry-run'];
   if (['import', 'sync'].includes(command)) {
-    if (!!v.session === !!v.all) throw Error('Select --session UUID or --all');
-    const wanted = v.session?.split(',');
-    if (wanted?.some((id) => !uuid.test(id))) throw Error('Invalid conversation ID');
-    const mode = v.extract || 'memory';
-    if (!['memory', 'skill', 'both'].includes(mode)) throw Error('Invalid --extract');
-    const files = await logs(wanted);
-    const cfg = dry ? null : await profile(workspace);
-    const sessions = [];
-    const errors = [];
-    const groups = Map.groupBy(files, (file) => file.id);
-    for (const id of new Set(wanted || groups.keys())) {
-      const group = groups.get(id);
-      if (!group) {
-        errors.push({ id, message: 'Requested session log not found' });
-        continue;
-      }
-      try {
-        const paths = group.map((file) => file.path);
-        const result = await archive(cfg, id, paths, mode, { dry, retry: true });
-        sessions.push({ id, ...result.counts });
-        errors.push(...result.errors);
-      } catch (err) {
-        errors.push({ id, message: err.code || err.message });
-      }
-    }
-    const summary = { scanned: 0, confirmed: 0, skipped: 0, pending: 0, errors: errors.length };
-    for (const row of sessions) {
-      summary.scanned += row.chat + row.skill;
-      summary.confirmed += row.confirmed;
-      summary.skipped += row.skipped;
-    }
-    if (!dry) summary.pending = summary.scanned - summary.confirmed - summary.skipped;
-    return { dry_run: dry, sessions, summary, errors };
+    const dry = !!v['dry-run'];
+    return importHistory(dry ? null : await profile(workspace), { ...v, dry });
   }
   const cfg = await profile(workspace, { local: command === 'status' || command === 'doctor' });
   if (command === 'status')
