@@ -195,7 +195,9 @@ export class MongoMetadataStore implements IMetadataStore {
 
   async insertNativeState(key: string, value: string): Promise<boolean> {
     try {
-      await this.col<{ _id: string; value: string }>("meta_native_state").insertOne({ _id: key, value });
+      const now = Date.now();
+      await this.col<{ _id: string; value: string; created_at_ms: number; updated_at_ms: number }>("meta_native_state")
+        .insertOne({ _id: key, value, created_at_ms: now, updated_at_ms: now });
       return true;
     } catch (error) {
       if ((error as { code?: number }).code === 11000) return false;
@@ -208,9 +210,11 @@ export class MongoMetadataStore implements IMetadataStore {
     return row?.value ?? null;
   }
 
-  async replaceNativeState(key: string, expected: string, value: string): Promise<boolean> {
-    const result = await this.col<{ _id: string; value: string }>("meta_native_state")
-      .updateOne({ _id: key, value: expected }, { $set: { value } });
+  async replaceNativeState(key: string, expected: string, value: string, expireAtMs?: number): Promise<boolean> {
+    const result = await this.col<{ _id: string; value: string; updated_at_ms: number; expire_at?: Date | null }>("meta_native_state")
+      .updateOne({ _id: key, value: expected }, {
+        $set: { value, updated_at_ms: Date.now(), expire_at: expireAtMs === undefined ? null : new Date(expireAtMs) },
+      });
     return result.modifiedCount === 1;
   }
 
@@ -219,6 +223,9 @@ export class MongoMetadataStore implements IMetadataStore {
     // 服务器侧原来就是各自 create,唯一开销是 RTT。串行 25 × ~70ms ≈ 1.8s,
     // 并行 max(独立 RTT) ≈ 100~300ms(空库首建更贵些)。
     await Promise.all([
+      this.ensureIndex("meta_native_state", { expire_at: 1 }, {
+        expireAfterSeconds: 0, partialFilterExpression: { expire_at: { $type: "date" } },
+      }),
       // ── meta_users ──
       this.ensureIndex("meta_users", { user_id: 1 }, { unique: true }),
       this.ensureIndex("meta_users",

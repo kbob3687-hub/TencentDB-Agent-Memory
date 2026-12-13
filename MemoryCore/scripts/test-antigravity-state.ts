@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -118,31 +120,83 @@ async function check(store: IMetadataStore) {
   assert.equal(conflict.code, 409);
 }
 
+// Model old successful writes without sleeping for a day. Retention applies
+// only at commit, never to the binding or the outstanding claim.
+async function retention(store: IMetadataStore) {
+  const metadata = { nativeState: store, verifyAuth: async () => ({ user_id: "u", status: "active" }),
+    canCaptureNativeSession: async () => true } as unknown as MetadataService;
+  const session_id = "agy-" + randomUUID();
+  const body = { user_id: "u", team_id: "t", agent_id: "a", session_id };
+  const key = createHash("sha256").update(JSON.stringify(["antigravity", "i", "u", session_id])).digest("hex");
+  const send = (step: number) => nativeCapture("append", { ...body,
+    event: { step, fragment: 0, role: "user", content: "test" } },
+    "key", "i", "trace", metadata, async () => {
+      if (step === 2) throw Error("interrupted");
+      return "record";
+    }, () => Date.now() - 2 * 86_400_000);
+  const initial = process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS;
+  try {
+    delete process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS;
+    assert.equal((await send(0)).code, 0);
+    process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS = "1";
+    assert.equal((await send(1)).code, 0);
+    assert.equal((await send(2)).code, 503);
+  } finally {
+    if (initial === undefined) delete process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS;
+    else process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS = initial;
+  }
+  const receipt = (step: number) => createHash("sha256").update(JSON.stringify(["chat", key, step, 0])).digest("hex");
+  return async (db: IMetadataStore) => {
+    assert.notEqual(await db.readNativeState(key), null);
+    assert.notEqual(await db.readNativeState(receipt(0)), null);
+    assert.notEqual(await db.readNativeState(receipt(2)), null);
+    return await db.readNativeState(receipt(1)) === null;
+  };
+}
+
 async function main() {
   const dir = await mkdtemp(join(tmpdir(), "agy-receipts-"));
   try {
     const path = join(dir, "state.sqlite");
+    const old = new DatabaseSync(path);
+    old.exec("CREATE TABLE meta_native_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    old.prepare("INSERT INTO meta_native_state VALUES (?,?)").run("prior", "legacy");
+    old.close();
     const sqlite = new SqliteMetadataStore(path);
+    let expired: Awaited<ReturnType<typeof retention>>;
     try {
       await check(sqlite);
+      expired = await retention(sqlite);
       assert.equal(sqlite.insertNativeState("reopen", "confirmed"), true);
     } finally { sqlite.close(); }
     const reopened = new SqliteMetadataStore(path);
     try {
       reopened.init();
+      reopened.insertNativeState("trigger-sweep", "new");
+      assert.ok(await expired(reopened));
+      assert.equal(reopened.readNativeState("prior"), "legacy");
+      const audit = new DatabaseSync(path, { readOnly: true });
+      try {
+        const stamp = audit.prepare("SELECT created_at_ms FROM meta_native_state WHERE key = ?").get("reopen");
+        assert.equal(typeof stamp?.created_at_ms, "number");
+      } finally { audit.close(); }
       assert.equal(reopened.readNativeState("reopen"), "confirmed");
     } finally { reopened.close(); }
-    console.log("PASS SQLite receipts, contention, TTL, crash windows, migration and reopen");
+    console.log("PASS SQLite receipts, contention, lease TTL, opt-in cleanup, crash windows, migration and reopen");
     if (process.argv.includes("--mongo")) {
       const { MongoMemoryServer } = await import("mongodb-memory-server");
       const { MongoClient } = await import("mongodb");
       const { MongoMetadataStore } = await import("../src/metadata/store/mongodb-adapter.js");
-      const server = await MongoMemoryServer.create({ instance: { launchTimeout: 90_000 } });
+      const server = await MongoMemoryServer.create({ instance: { launchTimeout: 90_000, args: ["--setParameter", "ttlMonitorSleepSecs=1"] } });
       const client = new MongoClient(server.getUri());
       try {
         await client.connect();
-        await check(new MongoMetadataStore(client, "agy_test", { ownsClient: false, useTransactions: false }));
-        console.log("PASS MongoDB receipts, contention, TTL, crash windows, migration");
+        const mongo = new MongoMetadataStore(client, "agy_test", { ownsClient: false, useTransactions: false });
+        await check(mongo);
+        const cleaned = await retention(mongo);
+        for (let i = 0; i < 60 && !await cleaned(mongo); i++) await delay(200);
+        assert.ok(await cleaned(mongo));
+        console.log("PASS MongoDB receipts, contention, lease TTL, opt-in cleanup, crash windows, migration");
       } finally { await client.close(); await server.stop(); }
     }
   } finally { await rm(dir, { recursive: true, force: true }); }

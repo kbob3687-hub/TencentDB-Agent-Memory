@@ -77,7 +77,7 @@ export interface IMetadataStore {
   /** Per-instance native session bindings and ingestion receipts. */
   insertNativeState(key: string, value: string): MaybePromise<boolean>;
   readNativeState(key: string): MaybePromise<string | null>;
-  replaceNativeState(key: string, expected: string, value: string): MaybePromise<boolean>;
+  replaceNativeState(key: string, expected: string, value: string, expireAtMs?: number): MaybePromise<boolean>;
   /** 初始化存储（建表/建索引/建连接）。幂等。 */
   init(): MaybePromise<void>;
   /** 关闭存储连接。 */

@@ -18,6 +18,14 @@ export type CaptureMessage = z.infer<typeof event>;
 type Operation = "probe" | "bind" | "append" | "status" | "check";
 export const CAPTURE_LEASE_MS = 60_000;
 
+// A replay horizon must be an explicit deployment choice. Never expire a
+// binding, an active lease, or a receipt written before retention was enabled.
+function receiptExpiry(now: number): number | undefined {
+  const days = Number(process.env.TDAI_NATIVE_RECEIPT_RETENTION_DAYS);
+  const expiry = now + days * 86_400_000;
+  return Number.isSafeInteger(days) && days > 0 && Number.isFinite(new Date(expiry).getTime()) ? expiry : undefined;
+}
+
 function digest(fields: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
@@ -138,7 +146,7 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
   }
   const record_id = typeof result === "string" ? result : undefined;
   const committed = JSON.stringify({ fingerprint, status: "committed", record_id, result });
-  if (!await state.replaceNativeState(receipt, claim, committed)) {
+  if (!await state.replaceNativeState(receipt, claim, committed, receiptExpiry(now()))) {
     return errorEnvelope(409, "LEASE_LOST", requestId, { retryable: true });
   }
   return successEnvelope({ receipt, event_id: eventId, channel, result, record_id, duplicate: false, replay: false }, requestId);
