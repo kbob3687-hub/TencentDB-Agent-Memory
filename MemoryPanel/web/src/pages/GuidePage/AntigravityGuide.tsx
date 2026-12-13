@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useAgents, useTeams } from '@/services';
+import { tasksApi, type BackendTask } from '@/lib/teamApi';
 import { useAuthStore } from '@/stores/auth';
 import { CopyButton } from './CopyButton';
 import { version } from '../../../../../adapters/antigravity/plugin.json';
@@ -20,6 +21,57 @@ function Command({ value }: { value: string }) {
       <code>{value}</code>
       <CopyButton value={value} label={t('guide.copyCmd')} />
     </div>
+  );
+}
+
+function TaskSetup({ team, setup, scope }: { team: string; setup: string; scope: string }) {
+  const { t } = useTranslation();
+  const [tasks, setTasks] = useState<BackendTask[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [selected, setSelected] = useState('');
+  useEffect(() => {
+    let active = true;
+    tasksApi.list(team).then(
+      (rows) => {
+        if (active) setTasks(rows.filter((row) => row.team_id === team));
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [team]);
+  const task = tasks.find((row) => row.task_id === selected)?.task_id;
+  return (
+    <>
+      <div className="guide-prepare-row">
+        <label>
+          {t('guide.agy.task')}
+          <select value={task || ''} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">{t('guide.agy.noTask')}</option>
+            {tasks.map((row) => (
+              <option key={row.task_id} value={row.task_id}>
+                {row.title} · {row.task_id}
+              </option>
+            ))}
+          </select>
+        </label>
+        {failed && <small role="status">{t('guide.agy.taskUnavailable')}</small>}
+      </div>
+      {task && !safeId.test(task) ? (
+        <small className="guide-mode-notice" role="alert">
+          {t('guide.agy.invalidId')}
+        </small>
+      ) : (
+        <>
+          <Command value={task ? `${setup} --task ${task}` : setup} />
+          <Command value={`${cli} doctor${scope}`} />
+          <Command value={`${cli} status${scope}`} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -93,11 +145,12 @@ function Target({ scope }: { scope: string }) {
       <p>{t('guide.agy.capture')}</p>
       {secure && valid && (
         <>
-          <Command
-            value={`${cli} setup${scope} --panel ${origin} --service ${instance} --team ${team} --agent ${agent}`}
+          <TaskSetup
+            key={JSON.stringify([instance, user, team, agent])}
+            team={team}
+            scope={scope}
+            setup={`${cli} setup${scope} --panel ${origin} --service ${instance} --team ${team} --agent ${agent}`}
           />
-          <Command value={`${cli} doctor${scope}`} />
-          <Command value={`${cli} status${scope}`} />
           <div className="guide-verify">
             <h3>{t('guide.agy.verify')}</h3>
             <p className="guide-verify-desc">{t('guide.agy.check')}</p>

@@ -170,6 +170,7 @@ export async function manage(argv) {
       service: cfg.service,
       team: cfg.team,
       agent: cfg.agent,
+      task: cfg.task,
       startupTimeoutMs: cfg.startupTimeoutMs,
       turnTimeoutMs: cfg.turnTimeoutMs,
       recall: cfg.recall,

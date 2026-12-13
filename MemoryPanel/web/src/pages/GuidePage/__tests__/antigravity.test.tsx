@@ -22,6 +22,7 @@ const mock = vi.hoisted(() => ({
     { team_id: 'team-a', agent_id: 'agent-b', owner_user_id: 'bob', name: 'Beta' },
     { team_id: 'team-b', agent_id: 'agent-c', owner_user_id: 'alice', name: 'Other team' },
   ],
+  listTasks: vi.fn(),
   copy: vi.fn().mockResolvedValue(true),
 }));
 
@@ -35,6 +36,7 @@ vi.mock('@/stores/auth', () => ({
 }));
 vi.mock('@/layouts/OnboardingGuide', () => ({ resetOnboarding: vi.fn() }));
 vi.mock('@/lib/teamApi', () => ({
+  tasksApi: { list: mock.listTasks },
   metaInstancesApi: {
     list: async () => [
       { instance_id: 'default', name: 'Test', proxy_endpoint: 'https://proxy.test' },
@@ -57,6 +59,11 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US');
   mock.user = 'alice';
   mock.team = 'team-a';
+  mock.listTasks.mockResolvedValue([
+    { task_id: 'task-1', team_id: 'team-a', title: 'Release' },
+    { task_id: 'task-b', team_id: 'team-b', title: 'Unrelated' },
+    { task_id: 'x && echo bad', team_id: 'team-a', title: 'Invalid' },
+  ]);
   // A failed instance lookup must never cause native setup to switch to the proxy's fallback.
   setPanelSession({ instanceId: 'my-instance', userKey: 'secret-not-for-clipboard' });
 });
@@ -102,6 +109,29 @@ describe('Antigravity guide', () => {
     expect(container).toHaveTextContent(
       `--source antigravity${scope} --sessions ${uuid} --extract skill --dry-run`,
     );
+  });
+
+  it('offers only current-team tasks, validates IDs and clears the choice when changing Agents', async () => {
+    const { container } = render(page);
+    click(/Antigravity/);
+    click(/Choose an Agent/);
+    expect(container).not.toHaveTextContent('secret-not-for-clipboard');
+    const agent = screen.getByRole('combobox');
+    fireEvent.change(agent, { target: { value: 'agent-a' } });
+    await screen.findByRole('option', { name: /Release/ });
+    expect(mock.listTasks).toHaveBeenCalledWith('team-a');
+    expect(screen.queryByRole('option', { name: /Unrelated/ })).toBeNull();
+    const task = screen.getByRole('combobox', { name: /Task/ });
+    fireEvent.change(task, { target: { value: 'x && echo bad' } });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText(/manage.mjs setup/)).toBeNull();
+    fireEvent.change(task, { target: { value: 'task-1' } });
+    expect(screen.getByText(/manage.mjs setup/)).toHaveTextContent('--task task-1');
+    fireEvent.change(agent, { target: { value: '' } });
+    mock.listTasks.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.change(agent, { target: { value: 'agent-a' } });
+    await screen.findByText(/Tasks are unavailable/);
+    expect(screen.getByText(/manage.mjs setup/)).not.toHaveTextContent('--task');
   });
 
   it('uses Chinese labels and drops a stale selection when the team or account changes', async () => {
@@ -196,7 +226,8 @@ it.skipIf(!candidate)(
         req.headers['x-tdai-user-key'] !== 'guide-test-key' ||
         req.headers['x-tdai-service-id'] !== 'my-instance' ||
         body.team_id !== 'team-a' ||
-        body.agent_id !== 'agent-a'
+        body.agent_id !== 'agent-a' ||
+        body.task_id !== 'task-1'
       ) {
         res.writeHead(403).end(JSON.stringify({ code: 403 }));
         return;
@@ -267,10 +298,12 @@ it.skipIf(!candidate)(
       expect((await run(/^node .* install /)).version).toBe('0.2.0');
       click(/Choose an Agent/);
       fireEvent.change(screen.getByRole('combobox'), { target: { value: 'agent-a' } });
+      await screen.findByRole('option', { name: /Release/ });
+      fireEvent.change(screen.getByRole('combobox', { name: /Task/ }), { target: { value: 'task-1' } });
       await run(/^node .* setup /);
       expect((await run(/^node .* doctor /)).protocol).toBe(1);
       expect(diagnostics).toEqual([undefined]);
-      expect(await run(/^node .* status /)).toMatchObject({ installed: true, agent: 'agent-a' });
+      expect(await run(/^node .* status /)).toMatchObject({ installed: true, agent: 'agent-a', task: 'task-1' });
       click(/Preview and import/);
       fireEvent.change(screen.getByRole('textbox'), { target: { value: uuid } });
       expect((await run(/^node .* --dry-run$/)).sessions[0].chat).toBe(4);
