@@ -829,7 +829,8 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
       const sources = await Promise.all(ids.map((assetId) => optionalNativeRead((async () => {
         const scope = await nativeMemorySource(metadata!, agentId, teamId, assetId);
         if (!scope || scope.agentId === agentId || !remaining()) return null;
-        const source = { ...deps, requestIsolation: { ...deps.requestIsolation!, ...scope } };
+        // The caller's task scopes its own memory only, just as in explicit asset reads.
+        const source = { ...deps, requestIsolation: { ...scope, sessionId: input.session_id as string } };
         const response = await readContext(source);
         if (response.code !== 0) return null;
         return { asset_id: assetId, agent_id: scope.agentId, ...(response.data as object) };

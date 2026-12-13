@@ -177,3 +177,21 @@ test('large catalog discovers shared memory independently of Skills and rechecks
   metadata.getVisibleFixedAsset = async () => null;
   assert.equal((await read()).data.shared, undefined);
 });
+
+test('a caller task filters local L1 only, shared recall matches explicit memory.find', async () => {
+  const { read, metadata, asset, store, seen } = fixture();
+  metadata.nativeState.readNativeState = async () => JSON.stringify(['team', 'self', 'local-task']);
+  const search = store.searchL1Fts;
+  store.searchL1Fts = async (q, limit, scope) => {
+    const rows = await search(q, limit, scope);
+    return scope.agentId === 'other' && scope.taskId ? [] : rows;
+  };
+  const task = { task_id: 'local-task' };
+  const manual = await read({ ...task, asset_id: asset.asset_id, operation: 'memory.find' }, 'assets/query');
+  const auto = await read(task);
+  assert.equal(manual.data.items[0].content, 'hit-other');
+  assert.equal(auto.data.items[0].content, 'hit-self');
+  assert.equal(seen.find((s) => s.agentId === 'self').taskId, task.task_id);
+  assert.deepEqual(seen.filter((s) => s.agentId === 'other').map((s) => s.taskId), [undefined, undefined]);
+  assert.deepEqual(auto.data.shared[0].items, manual.data.items);
+});
