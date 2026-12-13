@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 
 const zip = fileURLToPath(new URL('../../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip', import.meta.url));
 test('Panel ZIP installs, executes, upgrades, rolls back and preserves unsynced work', (t) => {
@@ -46,11 +46,14 @@ test('Panel ZIP installs, executes, upgrades, rolls back and preserves unsynced 
   const file = join(home, '.gemini/antigravity/brain', id, '.system_generated/logs/transcript_full.jsonl');
   mkdirSync(join(file, '..'), { recursive: true });
   cpSync(new URL('./fixtures/desktop/transcript.jsonl', import.meta.url), file);
-  const stop = () => run(process.execPath, [join(dest, 'src/hook.mjs')], {
-    input: JSON.stringify({ hookEventName: 'Stop', workspacePaths: [project], conversationId: id, transcriptPath: file }),
+  const alias = join(root, 'workspace alias');
+  symlinkSync(project, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const stop = (workspace = project) => run(process.execPath, [join(dest, 'src/hook.mjs')], {
+    input: JSON.stringify({ hookEventName: 'Stop', workspacePaths: [workspace], conversationId: id, transcriptPath: file }),
   });
   cli('upgrade', ...ws);
   assert.deepEqual(JSON.parse(stop().stdout), {});
+  assert.deepEqual(JSON.parse(stop(alias).stdout), {});
   assert.deepEqual(cli('status', ...ws).pending, []);
   cli('setup', ...ws, ...config);
   env.TDAI_USER_KEY = 'offline-test';

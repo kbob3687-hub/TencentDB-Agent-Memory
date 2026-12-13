@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export const stateDir = process.env.TDAI_AGY_STATE_DIR || join(homedir(), '.tdam', 'antigravity');
@@ -22,6 +22,15 @@ export function readBudgets(startup = 3000, turn = 2000) {
 }
 
 export async function profile(workspace, { local = false } = {}) {
+  // Match setup's canonical path even when the host uses a junction or symlink.
+  if (workspace) {
+    try {
+      workspace = await realpath(workspace);
+    } catch (error) {
+      // A replay can refer to a workspace that is no longer on disk.
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   let saved = {};
   for (const file of new Set([profilePath(workspace), profilePath()])) {
     try {
