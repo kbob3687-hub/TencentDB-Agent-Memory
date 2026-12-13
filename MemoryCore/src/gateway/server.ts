@@ -102,6 +102,8 @@ import {
   RedisSkillAgentTaskQueue,
   LocalSkillAgentTaskQueue,
   SkillWorkerPool,
+  SkillBufferStorage,
+  SkillCoreSink,
   parseAgentTuple as parseSkillAgentTuple,
   type ISkillAgentTaskQueue,
   type WiredConversationAddHandler,
@@ -110,7 +112,6 @@ import {
   type SkillCandidatesSink,
 } from "../core/skill/conversation-add/index.js";
 import type { ISkillExtractor } from "../core/skill/queue/types.js";
-import type { SkillBufferStorage } from "../core/skill/conversation-add/index.js";
 import { makeKnowledgeRouteTable } from "./knowledge-handlers.js";
 import { makeChatMemoryRouteTable, clearChatMemoryContentResilient } from "./chat-memory-handlers.js";
 import { makeMemoryPromptRouteTable } from "./memory-prompt-handlers.js";
@@ -2471,8 +2472,7 @@ export class TdaiGateway {
       resolveBuffer: async (instanceId: string): Promise<SkillBufferStorage> => {
         const storage = await gateway.resolveStorageForInstance(instanceId);
         // SkillBufferStorage 是每次 new 的 (轻量), 但 storage adapter 是缓存的
-        const { SkillBufferStorage: Cls } = await import("../core/skill/conversation-add/buffer-storage.js");
-        return new Cls({ storage });
+        return new SkillBufferStorage({ storage });
       },
       resolveExtractor: async (instanceId: string): Promise<ISkillExtractor> => {
         if (!usePerInstanceSkill) {
@@ -2488,7 +2488,6 @@ export class TdaiGateway {
       },
       resolveSink: async (instanceId: string): Promise<SkillCandidatesSink> => {
         const metadataService = await gateway.ensureMetadataService(instanceId).catch(() => undefined);
-        const { SkillCoreSink } = await import("../core/skill/conversation-add/skill-core-sink.js");
         return new SkillCoreSink({ metadata: metadataService, logger: gateway.logger });
       },
     });
