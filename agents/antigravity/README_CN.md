@@ -7,7 +7,7 @@
 ## 按面板接入
 
 1. 管理员先升级 Core，再升级 Panel 后端，最后发布面板。要求原生协议 1 和 `capture/append`。使用 Wiki、CodeGraph 时还需配置 MemoryKnowledge。准备团队、本人的 Agent 和业务用户 Key。
-2. 安装 Node.js 24 和 `agy`。在面板使用指南中选择 Antigravity，下载 [tdam 0.2.0](../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip)。把 ZIP 解压到目标项目以外的目录。让终端与宿主进程都能从环境读取 `TDAI_USER_KEY`。勿把密钥填入项目配置、聊天消息或命令参数。
+2. 安装 Node.js 24 和 `agy`。在面板使用指南中选择 Antigravity，下载 `tdam-0.2.0.zip`。把 ZIP 解压到目标项目以外的目录。让终端与宿主进程都能从环境读取 `TDAI_USER_KEY`。勿把密钥填入项目配置、聊天消息或命令参数。
 3. 选择用户级或工作区级，确认面板地址、实例、当前团队和本人拥有的 Agent。远程地址要求 HTTPS，本机调试可用回环 HTTP。按指南在解压目录执行命令。例如下面这组命令只为一个项目启用插件。将 PROJECT 换成已有项目的绝对路径，并替换四个目标参数。
 
 ```sh

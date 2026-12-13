@@ -102,7 +102,10 @@ Windows 上用 `agy 1.5.29` 和 Node.js 24，从空用户目录、含空格的�
 从仓库根目录运行以下验收。完整资产验收需要安装 MemoryCore、MemoryPanel、MemoryKnowledge 的依赖。Knowledge 进程使用与本地 better-sqlite3 构建版本匹配的 Node，可用 `KNOWLEDGE_TEST_NODE` 指定。设置 `TDAI_TEST_CANDIDATE_DIR` 可从解压的候选包安装。设置 `TDAI_TEST_HOST_DISCOVERY=true` 可同时检查原生 CLI 发现的工具。
 
 ```sh
-python adapters/antigravity/package.py dist
+# 已安装 MemoryPanel/web 依赖。从干净提交复验面板下载包。
+python adapters/antigravity/test/packaging.py
+npm run build --prefix MemoryPanel/web
+python adapters/antigravity/package.py dist --check-panel
 agy plugin validate dist/tdam-0.2.0-COMMIT.zip --strict
 node --test adapters/antigravity/test/transcript.test.mjs adapters/antigravity/test/candidate.test.mjs
 node adapters/antigravity/test/smoke.mjs --day2

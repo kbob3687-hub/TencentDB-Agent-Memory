@@ -2,7 +2,7 @@
 
 2026-12-12 初测，2026-12-13 六项 P0 与两项 P1 复验 · [三天路线图](roadmap.zh-CN.md) · [架构第 9 节](architecture.zh-CN.md#9-合并验收) · [中文安装](README_CN.md) · [English](README.md) · [历史导入](asset-import.md)
 
-**候选包**　[面板下载 tdam-0.2.0.zip](../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip)，协议 1。P0 初次复验的基线为 `codex/antigravity-native` 的 `e500c37ac062` 加未提交的工作区改动。当时的构建输出中 `commit` 为 `null`。版本号相同，升级、降级记录按哈希区分。
+**候选包**　面板下载 `tdam-0.2.0.zip`，协议 1。P0 初次复验的基线为 `codex/antigravity-native` 的 `e500c37ac062` 加未提交的工作区改动。当时的构建输出中 `commit` 为 `null`。版本号相同，升级、降级记录按哈希区分。
 
 **P0 提交后复核**　从提交 `6a8c19c1fb21` 执行 `python adapters/antigravity/package.py dist --check-panel`，产物与面板下载包的 SHA-256 一致。Windows 上再次运行 agy 严格校验和解析、候选包、导入、恢复、分发测试，校验通过，测试 27/27 通过。
 
@@ -149,6 +149,7 @@ Windows agy 1.5.30 实际运行两个 CLI 会话。会话 A 写入 L0，本机�
 在仓库根目录运行。先安装 MemoryCore、MemoryPanel、MemoryPanel/web、MemoryKnowledge 的开发依赖。Windows 的旧 Pi 测试需要 Git Bash 优先于 WSL 的 bash。准备 Node 24、Python 3.12 和 agy。下列示例使用 PowerShell，临时目录需为空。
 
 ```powershell
+npm run build --prefix MemoryPanel/web
 python adapters/antigravity/package.py dist --worktree --check-panel
 $zip = 'MemoryPanel/web/public/downloads/tdam-0.2.0.zip'
 agy plugin validate $zip --strict
@@ -183,7 +184,7 @@ if ($env:TDAI_TEST_LLM_BASE_URL) { node adapters/antigravity/test/smoke.mjs --mo
 
 `--hook-perf` 与 `--day2` 一起使用，对每类事件采样 20 次并检查 p95。另行验证宿主工具发现时，需登录 CLI，设置 `$env:TDAI_TEST_HOST_DISCOVERY = 'true'` 并运行 `--day2`。
 
-修改插件后，用 `python adapters/antigravity/package.py dist --worktree --update-panel` 刷新下载包，复测后更新哈希。正式发布用 `python adapters/antigravity/package.py dist --check-panel` 从提交构建，核对同一份 ZIP。
+面板启动开发服务器或构建前端时自动生成下载包。修改插件后请重新启动或构建，复测后更新哈希。Git 仅跟踪插件源码。正式验收时从干净检出构建面板，再用 `python adapters/antigravity/package.py dist --check-panel` 从当前提交独立打包。CI 还会逐字节比对前端 `dist/downloads/` 与两个 Docker 前端构建阶段的产物。
 
 ## 评审前尚需核实
 

@@ -7,7 +7,7 @@ Local App, standalone IDE and `agy` CLI use the host's existing model connection
 ## Connect through Panel
 
 1. Back up metadata and conversation storage. Upgrade Core, then the Panel backend to native protocol 1 with `capture/append`. Deploy the web guide last. Wiki and CodeGraph need MemoryKnowledge. Use a team you belong to and an Agent you own.
-2. Install Node.js 24 and `agy`. Choose Antigravity in the panel guide. Extract [tdam 0.2.0](../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip) outside the target project. Set `TDAI_USER_KEY` for both the terminal and host. Keep credentials out of commands, prompts and project files.
+2. Install Node.js 24 and `agy`. Choose Antigravity in the panel guide. Extract `tdam-0.2.0.zip` outside the target project. Set `TDAI_USER_KEY` for both the terminal and host. Keep credentials out of commands, prompts and project files.
 3. Pick one scope. Check the displayed Panel origin, instance and current team, then select your Agent. Use HTTPS except for loopback HTTP during development. Run the generated commands from the extracted folder. For example, replace PROJECT with an existing absolute path and fill in your four target values.
 
 ```sh
