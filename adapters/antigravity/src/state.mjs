@@ -9,17 +9,38 @@ export function digest(...values) {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
 
-// Additive migration. The previous release can still read its confirmed keys after rollback.
-export function openState() {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(file);
+// Only writers migrate a legacy file. Once migrated, a turn can verify its
+// caller on a read-only connection without queuing behind a Stop transaction.
+export function openState({ readOnly = false } = {}) {
+  if (!readOnly) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file, { readOnly });
   try {
-    db.exec('PRAGMA busy_timeout=500');
+    db.exec(readOnly ? 'PRAGMA busy_timeout=150' : 'PRAGMA busy_timeout=3000');
     const { user_version } = db.prepare('PRAGMA user_version').get();
-    if (user_version > 1) throw Error('Local state needs a newer plugin');
-    if (!user_version)
+    if (user_version > 2) throw Error('Local state needs a newer plugin');
+    if (user_version === 2) return db;
+    if (readOnly) {
+      db.close();
+      return null;
+    }
+    // Two processes can discover a new file together. Changing journal mode
+    // can return SQLITE_BUSY immediately, even with a busy timeout.
+    const deadline = performance.now() + 3000;
+    for (;;) {
+      try {
+        if (db.prepare('PRAGMA journal_mode=WAL').get().journal_mode !== 'wal')
+          throw Error('Local state requires SQLite WAL');
+        break;
+      } catch (error) {
+        if (error.errcode !== 5 || performance.now() >= deadline) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
+    db.exec('BEGIN IMMEDIATE');
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    if (version > 2) throw Error('Local state needs a newer plugin');
+    if (version < 2)
       db.exec(`
-        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS confirmed (key TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS bindings (
           session TEXT PRIMARY KEY, target TEXT NOT NULL, actor TEXT
@@ -28,20 +49,20 @@ export function openState() {
           session TEXT, channel TEXT, attempt TEXT NOT NULL,
           step INTEGER, fragment INTEGER, trace_id TEXT, PRIMARY KEY (session, channel)
         );
-        PRAGMA user_version=1;
-        COMMIT;
+        CREATE TABLE IF NOT EXISTS session_callers (
+          session TEXT PRIMARY KEY, user_id TEXT NOT NULL, proof TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS offsets (
+          source TEXT PRIMARY KEY, identity TEXT NOT NULL, offset INTEGER NOT NULL,
+          witness TEXT NOT NULL, size INTEGER NOT NULL, modified REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS isolated (
+          source TEXT, session TEXT, channel TEXT, offset INTEGER, step INTEGER,
+          message TEXT, PRIMARY KEY (source, offset)
+        );
+        PRAGMA user_version=2;
       `);
-    // This is a caller assertion for reads, never an authorization cache.
-    // The Panel checks the key and expected user on each context/assets call.
-    db.exec(`CREATE TABLE IF NOT EXISTS session_callers (
-      session TEXT PRIMARY KEY, user_id TEXT NOT NULL, proof TEXT NOT NULL
-    )`);
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS offsets (source TEXT PRIMARY KEY, identity TEXT NOT NULL, ' +
-        'offset INTEGER NOT NULL, witness TEXT NOT NULL, size INTEGER NOT NULL, modified REAL NOT NULL);' +
-        'CREATE TABLE IF NOT EXISTS isolated (source TEXT, session TEXT, channel TEXT, offset INTEGER, ' +
-        'step INTEGER, message TEXT, PRIMARY KEY (source, offset))',
-    );
+    db.exec('COMMIT');
     return db;
   } catch (error) {
     db.close();
@@ -128,28 +149,35 @@ export async function authorize(db, cfg, binding, retry = false) {
 
 export async function checkSession(cfg, binding, { resume = false } = {}) {
   if (resume && !existsSync(file)) return;
-  const db = openState();
-  try {
-    if (resume) {
-      pinTarget(db, cfg, binding, false);
-      const last = db
-        .prepare(
-          `SELECT b.actor, c.user_id, c.proof FROM bindings b
-         LEFT JOIN session_callers c ON b.session=c.session WHERE b.session=?`,
-        )
-        .get(binding.session_id);
-      if (!last) return;
-      // Skip an extra round trip on the turn's critical path only if the
-      // credential and target are unchanged. Key rotation must resolve again.
-      if (
-        last.user_id &&
-        last.actor === digest('user', last.user_id) &&
-        last.proof === digest('read', binding.session_id, last.user_id, cfg.key)
-      ) {
-        cfg.userId = last.user_id;
-        return;
+  if (resume) {
+    const db = openState({ readOnly: true });
+    if (db) {
+      try {
+        pinTarget(db, cfg, binding, false);
+        const last = db
+          .prepare(
+            `SELECT b.actor, c.user_id, c.proof FROM bindings b
+           LEFT JOIN session_callers c ON b.session=c.session WHERE b.session=?`,
+          )
+          .get(binding.session_id);
+        if (!last) return;
+        // Skip an extra round trip on the turn's critical path only if the
+        // credential and target are unchanged. Key rotation must resolve again.
+        if (
+          last.user_id &&
+          last.actor === digest('user', last.user_id) &&
+          last.proof === digest('read', binding.session_id, last.user_id, cfg.key)
+        ) {
+          cfg.userId = last.user_id;
+          return;
+        }
+      } finally {
+        db.close();
       }
     }
+  }
+  const db = openState();
+  try {
     return await authorize(db, cfg, binding);
   } finally {
     db.close();

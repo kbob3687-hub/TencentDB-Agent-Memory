@@ -563,3 +563,46 @@ test('upgrading a 24,000-message dual-channel confirmation cache needs no upload
   assert.equal(requests.filter((r) => r.action === 'capture/append').length, 0);
   console.log('24k messages, 48k local receipts, Stop wall ms', times);
 });
+
+test('turn uses its verified caller while another connection holds the local writer lock', async (t) => {
+  const { state, requests, hook } = await fixture(t);
+  await hook({ hookEventName: 'SessionStart' }).done;
+  requests.length = 0;
+  const db = new DatabaseSync(join(state, 'confirmed.sqlite'));
+  try {
+    const mode = db.prepare('PRAGMA journal_mode').get().journal_mode;
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    db.exec('BEGIN EXCLUSIVE');
+    const turn = await hook({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'ice' }).done;
+    assert.equal(requests[0]?.action, 'context', JSON.stringify({ mode, version, err: turn.err }));
+    assert.equal(requests[0].data.user_id, 'owner');
+    assert.equal(mode, 'wal');
+    assert.equal(version, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('v1 upgrade keeps pending work and the warm turn cannot modify local state', async (t) => {
+  const { state, hook, id, call, requests } = await fixture(t);
+  await mkdir(state);
+  const path = join(state, 'confirmed.sqlite');
+  const legacy = new DatabaseSync(path);
+  legacy.exec('CREATE TABLE pending (session TEXT, channel TEXT, attempt TEXT NOT NULL, ' +
+    'step INTEGER, fragment INTEGER, trace_id TEXT, PRIMARY KEY (session, channel)); PRAGMA user_version=1');
+  legacy.prepare('INSERT INTO pending VALUES (?,?,?,?,?,?)').run(id, 'skill', 'old', 5, 0, null);
+  legacy.close();
+  await hook({ hookEventName: 'SessionStart' }).done;
+  assert.equal((await call(['status'])).pending[0].step, 5);
+  const watch = new DatabaseSync(path, { readOnly: true });
+  try {
+    const version = () => watch.prepare('PRAGMA data_version').get().data_version;
+    const before = version();
+    requests.length = 0;
+    await hook({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'ice' }).done;
+    assert.equal(requests[0].action, 'context');
+    assert.equal(version(), before);
+  } finally {
+    watch.close();
+  }
+});
