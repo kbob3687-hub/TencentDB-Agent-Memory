@@ -15,7 +15,9 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { nativeCapture } from "./antigravity.js";
+import { nativeCapture, nativeMemorySource } from "./antigravity.js";
+import { buildChatMemoryAssetId } from "../metadata/utils/chat-memory-asset.js";
+import type { QueryBudget } from "../core/tools/l1-candidate-recall.js";
 import type http from "node:http";
 import { classifyError } from "./error-handler.js";
 import type { IMemoryStore, L0Record, ProfileSyncRecord } from "../core/store/types.js";
@@ -678,6 +680,20 @@ export async function handleV2Route(
 // L0 Conversation Handlers
 // ============================
 
+async function optionalNativeRead<T>(read: Promise<T>, timeoutMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  try {
+    return await Promise.race([read, timeout]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function nativeHandler(operation: "bind" | "append" | "status" | "context" | "assets" | "flush"): RouteHandler {
   return async (body, auth, requestId, deps) => {
     const metadata = await deps.getMetadataService?.(auth.serviceId);
@@ -715,6 +731,12 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
       if (result.code === 0) return result;
       return errorEnvelope(result.code === 50301 ? 503 : 502, "SKILL_ARCHIVE_FAILED", requestId);
     }
+    const readAssetPage = async (limit: number, offset: number) => {
+      const page = await metadata.listAgentFixedAssetsWithDetail({
+        agent_id: input.agent_id as string, apply_visibility_filter: true, touch_usage: false, limit, offset,
+      });
+      return { items: page.items, total: page.total, limit, offset };
+    };
     if (operation === "assets") {
       const { operation: action, limit = 20, offset = 0 } = input;
       if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
@@ -728,9 +750,9 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
         if (!asset) return errorEnvelope(403, "ASSET_NOT_BOUND", requestId);
         if (action === "asset.inspect") return successEnvelope({ asset_id: asset.asset_id, asset_type: asset.asset_type }, requestId);
         if (asset.asset_type !== "chat_memory") return errorEnvelope(400, "EXPECTED_CHAT_MEMORY", requestId);
-        const [target] = await metadata.resolveChatMemoryTargets([asset.asset_id]);
-        source = { ...deps, requestIsolation: { teamId: target.team_id, userId: asset.owner_user_id,
-          agentId: target.agent_id, sessionId: input.session_id as string } };
+        const scope = await nativeMemorySource(metadata, input.agent_id as string, input.team_id as string, asset.asset_id, asset);
+        if (!scope) return errorEnvelope(403, "ASSET_NOT_BOUND", requestId);
+        source = { ...deps, requestIsolation: { ...scope, sessionId: input.session_id as string } };
       }
       if (action === "memory.find") return handleAtomicSearch({ query: input.query, limit }, auth, requestId, source);
       if (action === "chat.find") return handleConversationSearch({ query: input.query, limit }, auth, requestId, source);
@@ -743,22 +765,94 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
         return handleConversationQuery({ session_id: input.session_id, limit, offset }, auth, requestId, deps);
       }
       if (action !== "assets.list") return errorEnvelope(400, "UNSUPPORTED_ASSET_OPERATION", requestId);
-      const page = await metadata.listAgentFixedAssetsWithDetail({
-        agent_id: input.agent_id as string, apply_visibility_filter: true, touch_usage: false, limit, offset,
-      });
-      return successEnvelope({ items: page.items, total: page.total, limit, offset }, requestId);
+      return successEnvelope(await readAssetPage(limit, offset), requestId);
     }
     if (operation !== "context") return outcome;
-    if (input.phase === "startup") {
+    if (input.phase !== undefined && input.phase !== "turn" && input.phase !== "startup") {
+      return errorEnvelope(400, "INVALID_CONTEXT_PHASE", requestId);
+    }
+
+    const startup = input.phase === "startup";
+    const cap = startup ? 5000 : 3500;
+    const requested = input.read_timeout_ms;
+    if (requested !== undefined && (typeof requested !== "number" || !Number.isSafeInteger(requested) || requested < 1)) {
+      return errorEnvelope(400, "INVALID_READ_TIMEOUT", requestId);
+    }
+    const timeoutMs = Math.min(cap, typeof requested === "number" ? requested : startup ? 2000 : 1400);
+    const deadline = performance.now() + timeoutMs;
+    const remaining = () => Math.max(0, Math.floor(deadline - performance.now()));
+    // Allow a completed FTS query to be serialized before the outer deadline.
+    // All partitions of this single query can reuse the same embedding.
+    const controller = new AbortController();
+    const budget: QueryBudget = { signal: controller.signal };
+    const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs - Math.min(150, timeoutMs / 4)));
+    const agentId = input.agent_id as string;
+    const teamId = input.team_id as string;
+    const self = buildChatMemoryAssetId(teamId, agentId);
+
+    async function readContext(source: V2RouterDeps): Promise<ApiResponseEnvelope> {
+      if (!startup) {
+        return handleAtomicSearch({ query: input.query, limit: 4 }, auth, requestId, source, budget);
+      }
       const [profile, scenarios] = await Promise.all([
-        handleCoreRead({}, auth, requestId, deps), handleScenarioLs({}, auth, requestId, deps),
+        handleCoreRead({}, auth, requestId, source), handleScenarioLs({}, auth, requestId, source),
       ]);
       if (profile.code !== 0) return profile;
       if (scenarios.code !== 0) return scenarios;
       return successEnvelope({ profile: profile.data, scenarios: scenarios.data }, requestId);
     }
-    if (input.phase !== undefined && input.phase !== "turn") return errorEnvelope(400, "INVALID_CONTEXT_PHASE", requestId);
-    return handleAtomicSearch({ query: (body as { query?: string }).query, limit: 4 }, auth, requestId, deps);
+
+    const catalog = input.include_assets === true
+      ? optionalNativeRead(readAssetPage(100, 0), remaining()) : Promise.resolve(null);
+    async function sharedIds(): Promise<string[]> {
+      // Prefer a complete catalog, otherwise filter in storage so hundreds of
+      // unrelated Skills cannot crowd shared memory out of automatic recall.
+      const first = await catalog;
+      const ids = new Set<string>();
+      for (let offset = 0; remaining() > 0; offset += 100) {
+        const page = first && first.total <= first.limit ? first :
+          await metadata!.listAgentFixedAssetsWithDetail({
+            agent_id: agentId, asset_types: ["chat_memory"], apply_visibility_filter: true,
+            touch_usage: false, limit: 100, offset,
+          });
+        for (const row of page.items) {
+          if (row.asset_type === "chat_memory" && row.asset_id !== self) ids.add(row.asset_id);
+          if (ids.size === 2) break;
+        }
+        if (ids.size === 2 || offset + 100 >= page.total) break;
+      }
+      return [...ids];
+    }
+    async function sharedContext() {
+      const ids = await optionalNativeRead(sharedIds(), remaining());
+      if (!ids || !remaining()) return [];
+      const sources = await Promise.all(ids.map((assetId) => optionalNativeRead((async () => {
+        const scope = await nativeMemorySource(metadata!, agentId, teamId, assetId);
+        if (!scope || scope.agentId === agentId || !remaining()) return null;
+        const source = { ...deps, requestIsolation: { ...deps.requestIsolation!, ...scope } };
+        const response = await readContext(source);
+        if (response.code !== 0) return null;
+        return { asset_id: assetId, agent_id: scope.agentId, ...(response.data as object) };
+      })(), remaining())));
+      return sources.filter((source) => source !== null);
+    }
+    try {
+      const [context, assetPage, shared] = await Promise.all([
+        optionalNativeRead(readContext(deps), remaining()), catalog, sharedContext(),
+      ]);
+      if (context && context.code !== 0) return context;
+      if (!context && !assetPage && !shared.length) return errorEnvelope(503, "CONTEXT_UNAVAILABLE", requestId);
+      return successEnvelope({
+        ...(context?.data as object),
+        ...(input.include_assets === true ? { asset_page: assetPage } : {}),
+        ...(shared.length ? { shared } : {}),
+        ...(context ? {} : { context_unavailable: true }),
+        ...(budget.signal.aborted && !startup ? { search_degraded: true } : {}),
+      }, requestId);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
   };
 }
 
@@ -1302,7 +1396,7 @@ async function handleAtomicCount(body: unknown, _auth: V2AuthContext, requestId:
   return successEnvelope<CountData>({ total }, requestId);
 }
 
-async function handleAtomicSearch(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {
+async function handleAtomicSearch(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps, budget?: QueryBudget): Promise<ApiResponseEnvelope> {
   const parsed = atomicSearchRequestSchema.safeParse(body);
   if (!parsed.success) return errorEnvelope(400, formatZodError(parsed.error), requestId);
   const { query, type } = parsed.data;
@@ -1321,7 +1415,7 @@ async function handleAtomicSearch(body: unknown, auth: V2AuthContext, requestId:
     // 不传 sessionId：L1 召回应跨 session（agent 维度）
   } : undefined;
   const result = await executeMemorySearch({
-    query, limit, type,
+    query, limit, type, budget,
     filter: searchFilter,
     vectorStore: deps.getStore(),
     embeddingService: deps.getEmbedding(),

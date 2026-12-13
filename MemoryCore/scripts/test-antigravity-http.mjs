@@ -4,11 +4,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, writeFile, rm, rmdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -306,11 +307,17 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm, recov
       /INVALID_EVENT_ID/,
     );
     const list = await native('assets/query', { ...target(), operation: 'assets.list' });
+    const withAssets = () => native('context', {
+      ...target(), phase: 'turn', query: 'glacier', include_assets: true,
+    });
+    assert.equal(turn.asset_page, undefined);
+    assert.deepEqual((await withAssets()).asset_page.items, list.items);
     assert.ok(list.items.some((item) => item.asset_type === 'chat_memory'));
     assert.ok(list.items.some((item) => item.asset_id === sharedSkillId));
     await meta('asset/update', other.default_user_key, { asset_id: sharedSkillId, visibility: 'private' });
     const afterRevoke = await native('assets/query', { ...target(), operation: 'assets.list' });
     assert.ok(afterRevoke.items.every((item) => item.asset_id !== sharedSkillId));
+    assert.deepEqual((await withAssets()).asset_page.items, afterRevoke.items);
     const source = await meta('agent/create', other.default_user_key, {
       team_id: team.team_id, owner_user_id: other.user_id, name: 'shared-memory-source',
     });
@@ -333,10 +340,57 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm, recov
       ...target(), asset_id: sourceId, operation: 'chat.find', query: 'cobalt',
     });
     assert.match(JSON.stringify(await sharedRead()), /shared cobalt convention/);
+    // The same authorization and source partition must be used for automatic
+    // context, without requiring an asset_id from the caller.
+    const sharedScope = { ...sourceTarget, user_id: other.user_id };
+    await call(core, '/v3/core/write', other.default_user_key, {
+      ...sharedScope, content: 'Borrowed cobalt profile',
+    }, true);
+    const dataDir = join(work, 'data');
+    const persona = (await readdir(dataDir, { recursive: true })).find(
+      (path) => basename(path) === 'persona.md' && path.includes(source.agent_id),
+    );
+    assert.ok(persona);
+    const scenes = join(dataDir, dirname(persona), 'scene_blocks');
+    await mkdir(scenes, { recursive: true });
+    await writeFile(join(scenes, 'cobalt.md'), '# Cobalt');
+    await call(core, '/v3/scenario/write', other.default_user_key, {
+      ...sharedScope, path: 'cobalt.md', content: 'Borrowed cobalt scenario',
+    }, true);
+    const databases = (await readdir(dataDir, { recursive: true })).filter((p) => p.endsWith('vectors.db'));
+    let seeded = 0;
+    for (const path of databases) {
+      const db = new DatabaseSync(join(dataDir, path));
+      try {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='l1_fts'").get()) continue;
+        db.prepare(
+          'INSERT INTO l1_fts(content,content_original,record_id,type,session_id,team_id,user_id,agent_id) VALUES(?,?,?,?,?,?,?,?)',
+        ).run('cobalt', 'Borrowed cobalt fact', randomUUID(), 'fact', sharedScope.session_id,
+          team.team_id, other.user_id, source.agent_id);
+        seeded++;
+      } finally { db.close(); }
+    }
+    assert.ok(seeded);
+    const automatic = (phase) => native('context', {
+      ...target(), phase, include_assets: true, query: 'cobalt', read_timeout_ms: 2500,
+    });
+    const guest = (result) => result.shared?.find((s) => s.asset_id === sourceId);
+    const guestStart = guest(await automatic('startup'));
+    assert.equal(guestStart.agent_id, source.agent_id);
+    assert.equal(guestStart.profile.content, 'Borrowed cobalt profile');
+    assert.ok(guestStart.scenarios.entries.some((e) => e.path === 'cobalt.md'));
+    const guestTurn = await automatic('turn');
+    assert.ok(guest(guestTurn).items.some((entry) => entry.content === 'Borrowed cobalt fact'));
+    assert.ok(!guestTurn.items.some((entry) => entry.content === 'Borrowed cobalt fact'));
     await assert.rejects(native('capture/append', { ...sourceTarget, event: sourceEvent }), /403 TARGET_NOT_WRITABLE/);
     await meta('asset/update', other.default_user_key, { asset_id: sourceId, visibility: 'private' });
     await assert.rejects(sharedRead(), /403 ASSET_NOT_BOUND/);
-    console.log('PASS shared Chat Memory read, denied source Agent write and revoked read');
+    for (const phase of ['startup', 'turn']) {
+      const revoked = await automatic(phase);
+      assert.equal(guest(revoked), undefined);
+      assert.doesNotMatch(JSON.stringify(revoked), /Borrowed cobalt|cobalt\.md/);
+    }
+    console.log('PASS shared L1/L2/L3 automatic recall, explicit read, denied source write and revoked reads');
     const history = await native('assets/query', { ...target(), operation: 'conversation.query' });
     assert.deepEqual(
       history.messages.map((m) => m.id),

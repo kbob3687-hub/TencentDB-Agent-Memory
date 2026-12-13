@@ -52,6 +52,18 @@ function panel() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Antigravity native boundaries', () => {
+  it('forwards the opt-in catalog only on an authenticated context read', async () => {
+    const { request, upstream } = panel();
+    upstream.mockImplementation(() => response({ items: [], asset_page: { items: [], total: 0 } }));
+    const result = await request('context', { phase: 'turn', include_assets: true, read_timeout_ms: 1200, query: 'glacier' });
+    expect(result.status).toBe(200);
+    expect(upstream.mock.lastCall![1]).toMatchObject({ user_id: 'alice', include_assets: true, read_timeout_ms: 1200 });
+    expect((await request('context', { include_assets: true, user_id: 'bob' })).status).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    await request('context', { phase: 'turn' });
+    expect(upstream.mock.lastCall![1]).not.toHaveProperty('include_assets');
+  });
+
   it('binds the verified identity across key rotation, and rejects stale accounts and instance overrides', async () => {
     const { upstream, request, log } = panel();
     upstream.mockImplementation(() => response(binding));

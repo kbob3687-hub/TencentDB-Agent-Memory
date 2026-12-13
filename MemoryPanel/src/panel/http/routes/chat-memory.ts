@@ -172,6 +172,8 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
       const response = await native({
         event: body.event, event_id: body.event_id, query: body.query, operation: action,
         reason: body.reason, phase: body.phase, limit: body.limit, offset: body.offset, channel: body.channel,
+        ...(operation === "context" && body.include_assets === true ? { include_assets: true } : {}),
+        ...(operation === "context" && typeof body.read_timeout_ms === "number" ? { read_timeout_ms: body.read_timeout_ms } : {}),
         asset_id: body.asset_id, path: body.path,
       });
       if (operation === "binding/resolve") {
