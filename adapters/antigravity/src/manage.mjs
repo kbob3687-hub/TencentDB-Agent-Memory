@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile, lstat, realpath } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { profile, profilePath, post, readBudgets, readTarget, target, uuid } from './client.mjs';
 import { logs, archive } from './archive.mjs';
@@ -208,7 +209,9 @@ export async function manage(argv) {
   }
   throw Error('Expected install, upgrade, uninstall, setup, status, doctor, import, sync or flush');
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const entry = process.argv[1];
+const self = fileURLToPath(import.meta.url);
+if (entry && (resolve(entry) === self || (existsSync(entry) && realpathSync(entry) === self))) {
   manage(process.argv.slice(2))
     .then((result) => {
       if (result.errors?.length) process.exitCode = 1;

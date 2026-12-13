@@ -1624,7 +1624,8 @@ async function main(): Promise<void> {
 function runIfMain(metaUrl: string): void {
   const self = fileURLToPath(metaUrl);
   const entry = process.argv[1] ? resolve(process.argv[1]) : '';
-  if (entry !== self) return;
+  // argv may use a junction or a macOS /var alias while the module URL is canonical.
+  if (entry !== self && (!entry || !existsSync(entry) || realpathSync(entry) !== self)) return;
   main().catch((e) => {
     console.error(`错误: ${(e as Error).message}`);
     process.exit(1);

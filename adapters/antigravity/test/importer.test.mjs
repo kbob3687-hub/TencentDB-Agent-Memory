@@ -5,7 +5,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,8 +41,13 @@ test('the seven existing history adapters keep explicit selection and JSONL over
 
 test('native imports use the registry and a copied entry can load a trusted extracted plugin', (t) => {
   const home = sandbox(t);
-  const entry = join(home, 'asset-import.ts');
-  const plugin = join(home, 'tdam package');
+  // Exercise /var-style aliases on all runners, including Windows junctions.
+  const folder = join(home, 'real');
+  const alias = join(home, 'alias');
+  mkdirSync(folder);
+  symlinkSync(folder, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const entry = join(alias, 'asset-import.ts');
+  const plugin = join(alias, 'tdam package');
   cpSync(new URL('../../../agents/asset-import.ts', import.meta.url), entry);
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   const run = (...args) => spawnSync(process.execPath, [entry, '--source', 'antigravity', '--dry-run', ...args],
@@ -55,6 +60,10 @@ test('native imports use the registry and a copied entry can load a trusted extr
   const src = new URL('../src/', import.meta.url);
   cpSync(new URL('../plugin.json', import.meta.url), join(plugin, 'plugin.json'));
   for (const file of readdirSync(src)) cpSync(new URL(file, src), join(plugin, 'src', file));
+  const cli = spawnSync(process.execPath, [join(plugin, 'src/manage.mjs'), 'import', '--all', '--dry-run'],
+    { env, cwd: home, encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).dry_run, true);
   const result = run('--plugin-dir', plugin);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).summary.scanned, 0);
