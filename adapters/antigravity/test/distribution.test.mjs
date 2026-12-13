@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 
-const zip = fileURLToPath(new URL('../../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip', import.meta.url));
+const { version } = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'));
+const zip = fileURLToPath(new URL(`../../../MemoryPanel/web/public/downloads/tdam-${version}.zip`, import.meta.url));
 test('Panel ZIP installs, executes, upgrades, rolls back and preserves unsynced work', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tdam-安装 验收-')));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
