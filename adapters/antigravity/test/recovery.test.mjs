@@ -228,6 +228,44 @@ test('turn reuses the caller assertion but always checks current read permission
   );
 });
 
+test('turn reads memory and visible skills together, pages past filtered rows and supports v1', async (t) => {
+  const { requests, hook, faults } = await fixture(t);
+  const turn = { hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'glacier' };
+  const skill = { asset_type: 'skill', asset_id: 'ice', name: 'glacier' };
+  let page = { items: [skill], total: 1 };
+  faults.before = (action, data, res) => {
+    if (action === 'binding/resolve') return false;
+    const value =
+      action === 'context'
+        ? { items: [{ content: 'blue' }], asset_page: page }
+        : { items: [skill], total: 101 };
+    res.end(JSON.stringify({ code: 0, data: value }));
+    return true;
+  };
+  await hook({ hookEventName: 'SessionStart' }).done;
+  for (const [first, offsets] of [
+    [page, []],
+    [{ items: [], total: 101 }, [100]],
+    [undefined, [0, 100]],
+    [null, []],
+  ]) {
+    page = first;
+    requests.length = 0;
+    const result = await hook(turn).done;
+    const text = result.value.injectSteps[0].systemMessage.systemMessage;
+    assert.match(text, /Memory: blue/);
+    assert.equal(text.includes('Skill ice: glacier'), page !== null);
+    assert.equal(requests[0].action, 'context');
+    assert.deepEqual(
+      requests.slice(1).map((r) => r.data.offset),
+      offsets,
+    );
+  }
+  requests.length = 0;
+  assert.deepEqual((await hook({ ...turn, invocationNum: 1 }).done).value, {});
+  assert.equal(requests.length, 0);
+});
+
 test('a legacy confirmed key survives additive migration, partial JSONL and background continuation', async (t) => {
   const { rows, requests, log, hook, call, state, env, id } = await fixture(t);
   await mkdir(state);
@@ -297,6 +335,25 @@ test('permission failures and mismatched receipts cannot advance a local acknowl
   assert.equal(replay.summary.skipped, 1);
   assert.equal(rows.size, 1);
   assert.deepEqual((await call(['status'])).pending, []);
+});
+
+test('one overall Hook deadline also covers a stalled second read', async (t) => {
+  const { faults, hook, requests } = await fixture(t);
+  faults.before = (action) => action !== 'binding/resolve';
+  const start = Date.now();
+  const results = await Promise.all([
+    hook({ hookEventName: 'SessionStart' }).done,
+    hook({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'private body' }).done,
+  ]);
+  assert.ok(requests.some((r) => r.action === 'context'));
+  assert.deepEqual(
+    results.map((r) => [r.code, r.value]),
+    [
+      [0, {}],
+      [0, {}],
+    ],
+  );
+  assert.ok(Date.now() - start < 4000, 'stalled reads exceeded the Hook budget plus process overhead');
 });
 
 test('IDE Stop isolates unreadable input and archives later rows, repaired input can be synced', async (t) => {
@@ -393,6 +450,54 @@ test('unresolved tool batch is reread after append and a failed channel does not
   assert.equal(rows.size, 5);
   assert.equal(requests.filter((r) => r.data.event?.step === 3 && r.data.channel === 'chat').length, 1);
   assert.equal(requests.filter((r) => r.data.event?.role === 'tool_pair').length, 2);
+});
+
+test('configured recall survives a slow context, limits paging and renders authorized shared sources', async (t) => {
+  const { faults, requests, hook, call, env } = await fixture(t);
+  await call(['setup', '--turn-timeout-ms', '2600', '--startup-timeout-ms', '3300']);
+  const status = await call(['status']);
+  assert.equal(status.turnTimeoutMs, 2600);
+  assert.equal(status.startupTimeoutMs, 3300);
+  const source = {
+    asset_id: 'borrowed',
+    items: [{ content: 'cobalt' }],
+    profile: { content: 'guest profile' },
+    scenarios: { entries: [{ path: 'guest.md' }] },
+  };
+  const skill = { name: 'ice', asset_id: 'skill-id', asset_type: 'skill' };
+  let failPage = false;
+  faults.before = (action, data, res) => {
+    if (action === 'binding/resolve') return false;
+    if (action === 'context') {
+      const payload = {
+        items: [{ content: 'x'.repeat(4500) }],
+        shared: [source],
+        asset_page: { items: [skill], total: 501 },
+      };
+      setTimeout(() => res.end(JSON.stringify({ code: 0, data: payload })), data.phase === 'turn' ? 750 : 0);
+    } else if (failPage) res.writeHead(503).end(JSON.stringify({ code: 503 }));
+    else res.end(JSON.stringify({ code: 0, data: { items: [], total: 501 } }));
+    return true;
+  };
+  const result = await hook({ hookEventName: 'SessionStart' }).done;
+  assert.match(JSON.stringify(result.value), /Shared \[borrowed\] Profile: guest profile/);
+  assert.match(JSON.stringify(result.value), /guest\.md/);
+  for (const fail of [false, true]) {
+    failPage = fail;
+    requests.length = 0;
+    const turn = await hook({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'ice' }).done;
+    const text = turn.value.injectSteps[0].systemMessage.systemMessage;
+    assert.match(text, /Shared \[borrowed\] Memory: cobalt/);
+    assert.match(text, /Skill skill-id: ice/);
+    assert.ok(text.length <= 4000);
+    assert.deepEqual(
+      requests.map((r) => r.action),
+      ['context', 'assets/query'],
+    );
+    assert.ok(requests[0].data.read_timeout_ms > 750 && requests[0].data.read_timeout_ms <= 2600);
+    assert.equal(requests[1].data.offset, 100);
+  }
+  await call(['setup', '--turn-timeout-ms', '99999'], env, 1);
 });
 
 test('upgrading a 24,000-message dual-channel confirmation cache needs no uploads or repeated replay', async (t) => {

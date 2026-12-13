@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile, lstat, realpath } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { profile, profilePath, post, target, uuid } from './client.mjs';
+import { profile, profilePath, post, readBudgets, target, uuid } from './client.mjs';
 import { logs, archive } from './archive.mjs';
 import { checkSession, isolated, pending } from './state.mjs';
 
@@ -74,6 +74,8 @@ export async function manage(argv) {
       agent: { type: 'string' },
       task: { type: 'string' },
       skill: { type: 'boolean' },
+      'startup-timeout-ms': { type: 'string' },
+      'turn-timeout-ms': { type: 'string' },
       'no-recall': { type: 'boolean' },
       'no-capture': { type: 'boolean' },
     },
@@ -90,6 +92,7 @@ export async function manage(argv) {
       team: v.team || process.env.TDAI_TEAM_ID,
       agent: v.agent || process.env.TDAI_AGENT_ID,
       task: v.task || process.env.TDAI_TASK_ID,
+      ...readBudgets(v['startup-timeout-ms'], v['turn-timeout-ms']),
       recall: !v['no-recall'],
       capture: !v['no-capture'],
       skill: !!v.skill,
@@ -158,6 +161,8 @@ export async function manage(argv) {
       service: cfg.service,
       team: cfg.team,
       agent: cfg.agent,
+      startupTimeoutMs: cfg.startupTimeoutMs,
+      turnTimeoutMs: cfg.turnTimeoutMs,
       recall: cfg.recall,
       capture: cfg.capture,
       skill: cfg.skill,

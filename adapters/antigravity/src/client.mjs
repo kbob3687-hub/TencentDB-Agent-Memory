@@ -11,6 +11,16 @@ export function profilePath(workspace) {
   const key = workspace ? createHash('sha256').update(resolve(workspace)).digest('hex') : 'default';
   return join(stateDir, 'profiles', key + '.json');
 }
+// Keep the configured deadline below the command timeout in hooks.json.
+export function readBudgets(startup = 3000, turn = 2000) {
+  const validate = (value, max) => {
+    const ms = Number(value);
+    if (!Number.isSafeInteger(ms) || ms < 250 || ms > max) throw Error('Invalid recall timeout (ms)');
+    return ms;
+  };
+  return { startupTimeoutMs: validate(startup, 7000), turnTimeoutMs: validate(turn, 4500) };
+}
+
 export async function profile(workspace, { local = false } = {}) {
   let saved = {};
   for (const file of new Set([profilePath(workspace), profilePath()])) {
@@ -29,6 +39,7 @@ export async function profile(workspace, { local = false } = {}) {
     team: env.TDAI_TEAM_ID || saved.team,
     agent: env.TDAI_AGENT_ID || saved.agent,
     task: env.TDAI_TASK_ID || saved.task,
+    ...readBudgets(saved.startupTimeoutMs, saved.turnTimeoutMs),
     recall: saved.recall ?? true,
     capture: saved.capture ?? true,
     skill: env.TDAI_AGY_CAPTURE_SKILL === 'true' || saved.skill === true,
@@ -128,12 +139,21 @@ export async function post(cfg, binding, action, fields = {}, retry = false) {
     }
   }
 }
-export async function assets(cfg, binding) {
+export async function assets(cfg, binding, firstPage, maxItems = Infinity, maxPages = Infinity) {
   const rows = [];
   for (let offset = 0; ; offset += 100) {
-    const page = await post(cfg, binding, 'assets/query', { operation: 'assets.list', limit: 100, offset });
+    let page = firstPage;
+    if (offset || page === undefined) {
+      try {
+        page = await post(cfg, binding, 'assets/query', { operation: 'assets.list', limit: 100, offset });
+      } catch (err) {
+        // Only a bounded Hook read may keep earlier pages on a transient failure.
+        if (maxPages === Infinity || err.permanent) throw err;
+        return rows;
+      }
+    }
     rows.push(...page.items);
-    if (offset + 100 >= page.total) return rows;
+    if (rows.length >= maxItems || offset + 100 >= page.total || offset + 100 >= maxPages * 100) return rows;
   }
 }
 export function matchingSkills(rows, query) {
