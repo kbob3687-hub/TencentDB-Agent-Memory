@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 
-let KIND = 'openclaw';
 // 以下为本文件内联的共享扫盘工具与导入引擎（原 MemoryPanel/scripts/asset-import/*）。
 // 仅依赖 Node 内置模块；与公共 CLI 行为保持一致。
 // ════════════════════════════════════════════════════════════════════════════
@@ -1436,17 +1435,13 @@ async function main(): Promise<void> {
   const opts = parseCli(process.argv.slice(2));
   if (opts.envFile) loadEnvFile(opts.envFile);
   if (opts.userKey) process.env.TDAI_USER_KEY = opts.userKey;
-  KIND = resolveSource(opts.source, opts.workspace);
-  if (KIND === 'antigravity') {
-    await importAntigravity(opts);
-    return;
-  }
+  const adapter = ADAPTERS[resolveSource(opts.source, opts.workspace)];
+  if ('importAssets' in adapter) return adapter.importAssets(opts);
   if (opts.skillsDir) throw new Error('--skills-dir requires --source antigravity');
   if (opts.dryRun) throw new Error('--dry-run currently supports --source antigravity');
   const cfg = await loadConfigFromEnv(opts.interactive);
   const client = new PanelClient(cfg);
-  // 单文件专属源：直接锁定为自身 KIND
-  const kind: string = KIND;
+  const kind = adapter.kind;
 
   // 单一 userKey：反查 user_id，owner 对齐
   const userId = await resolveUserId(client, cfg.userKey);
@@ -1475,13 +1470,13 @@ async function main(): Promise<void> {
   // ── 阶段一：选择要导入的 skill（先列举，再全导入/不导入/部分导入）──
   const skills = await selectItems(
     `导入 skill 到 agent ${agent.agentId}`,
-    scanSkills(scanOpts),
+    adapter.scanSkills(scanOpts),
     (s) => s.name,
     (s) => s.name,
     opts.interactive,
     (s) => [
       `描述: ${skillDescription(s.content)}`,
-      `来源: ${s.sourceKey.replace(`skill:${KIND}:`, '')}`,
+      `来源: ${s.sourceKey.replace(`skill:${kind}:`, '')}`,
       `关联脚本: ${s.resources.length}`,
     ],
   );
@@ -1518,7 +1513,7 @@ async function main(): Promise<void> {
     opts.sessions && existsSync(opts.sessions) && statSync(opts.sessions).isDirectory()
       ? opts.sessions
       : undefined;
-  let sessions = scanSessions(sessionsDir, scanOpts);
+  let sessions = adapter.scanSessions(sessionsDir, scanOpts);
   if (opts.sessions && !sessionsDir) {
     const ids = new Set(opts.sessions.split(',').map((s) => s.trim()).filter(Boolean));
     if (ids.size) sessions = sessions.filter((s) => ids.has(s.sessionId));
@@ -2747,8 +2742,22 @@ function scanSessionsOverride(kind: AgentKind, sessionsDir: string): ScannedSess
   return { kind: KIND, scanSkills, scanSessions, scanSessionsOverride, detect };
 }
 
-export const ADAPTERS: Record<string, IdeAdapter> = {
-  openclaw: make_openclawAdapter(), codebuddy: make_codebuddyAdapter(), codex: make_codexAdapter(), 'claude-code': make_claude_codeAdapter(), dsh: make_dshAdapter(), hermes: make_hermesAdapter(), workbuddy: make_workbuddyAdapter(),
+interface NativeAdapter {
+  kind: string;
+  detect(): boolean;
+  importAssets(opts: CliOpts): Promise<void>;
+}
+
+const defaultAdapter = make_openclawAdapter();
+export const ADAPTERS: Record<string, IdeAdapter | NativeAdapter> = {
+  openclaw: defaultAdapter,
+  codebuddy: make_codebuddyAdapter(),
+  codex: make_codexAdapter(),
+  'claude-code': make_claude_codeAdapter(),
+  dsh: make_dshAdapter(),
+  hermes: make_hermesAdapter(),
+  workbuddy: make_workbuddyAdapter(),
+  antigravity: { kind: 'antigravity', detect: hasAntigravityHistory, importAssets: importAntigravity },
 };
 
 /** 各 adapter 在项目目录（cwd）下的专属 marker 目录（用于「项目本地优先」判定）。 */
@@ -2775,18 +2784,17 @@ function detectByCwdMarker(workspace?: string): string | undefined {
 /** auto：先检测「当前路径（cwd，或 --workspace 指定目录）」的项目专属目录，再回退到「家目录 / 环境变量」。 */
 export function resolveSource(source: string, workspace?: string): string {
   const s = (source || 'auto').trim();
-  if (s !== 'auto' && (s === 'antigravity' || ADAPTERS[s])) return s;
+  if (s !== 'auto' && Object.hasOwn(ADAPTERS, s)) return s;
   const installed = existsSync(join(projectCwd({ workspace }), '.agents/plugins/tdam/.tdam-install'));
-  if (installed && hasAntigravityHistory()) return 'antigravity';
+  if (installed && ADAPTERS.antigravity.detect()) return 'antigravity';
   // 第一级：当前路径（cwd / --workspace）的项目专属 marker 目录
   const byCwd = detectByCwdMarker(workspace);
   if (byCwd) return byCwd;
   // 第二级：家目录 / 环境变量 marker（detect 已不含 cwd 判定）
   for (const k of Object.keys(ADAPTERS)) {
     const a = ADAPTERS[k];
-    if (a.detect && a.detect()) return k;
+    if (a.detect()) return k;
   }
-  if (hasAntigravityHistory()) return 'antigravity';
   return 'openclaw';
 }
 
@@ -2802,18 +2810,15 @@ function hasAntigravityHistory(): boolean {
   });
 }
 
-function currentAdapter(): IdeAdapter {
-  return ADAPTERS[KIND] ?? ADAPTERS.openclaw;
-}
-
+// Preserve the standalone scanner exports for callers that do not run the CLI.
 export function scanSkills(opts?: ScanOptions): ScannedSkill[] {
-  return currentAdapter().scanSkills(opts);
+  return defaultAdapter.scanSkills(opts);
 }
 export function scanSessions(sessionsDir?: string, opts?: ScanOptions): ScannedSession[] {
-  return currentAdapter().scanSessions(sessionsDir, opts);
+  return defaultAdapter.scanSessions(sessionsDir, opts);
 }
 export function scanSessionsOverride(kind: AgentKind, sessionsDir: string): ScannedSession[] {
-  return currentAdapter().scanSessionsOverride(kind, sessionsDir);
+  return defaultAdapter.scanSessionsOverride(kind, sessionsDir);
 }
 
 runIfMain(import.meta.url);
