@@ -115,6 +115,8 @@ describe('Antigravity guide', () => {
     const { container } = render(page);
     click(/Antigravity/);
     click(/Choose an Agent/);
+    expect(container).toHaveTextContent('PowerShell');
+    expect(container).toHaveTextContent('Contents/MacOS');
     expect(container).not.toHaveTextContent('secret-not-for-clipboard');
     const agent = screen.getByRole('combobox');
     fireEvent.change(agent, { target: { value: 'agent-a' } });
@@ -141,6 +143,8 @@ describe('Antigravity guide', () => {
     click(/选择 Agent 并验证绑定/);
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'agent-a' } });
     expect(screen.getByText(/manage.mjs setup/)).toHaveTextContent('--agent agent-a');
+    expect(container).toHaveTextContent('显示包内容');
+    expect(container).toHaveTextContent('托盘进程');
     expect(container).toHaveTextContent('先升级 Core，再升级 Panel');
     mock.team = 'team-b';
     rerender(

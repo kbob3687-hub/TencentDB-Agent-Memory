@@ -6,7 +6,14 @@
 
 使用 Node.js 24，确保宿主的 PATH 中能找到 `node` 和 `agy`。需要支持原生协议 1 和采集去重的 Core 与 Panel。Wiki 和 CodeGraph 还需部署 MemoryKnowledge。保留宿主的原有模型配置。远程地址使用 HTTPS，本机调试可用回环 HTTP。
 
-在终端和宿主进程的环境中设置业务用户的 `TDAI_USER_KEY`。请勿把密钥写入项目、命令历史或插件。进入解压目录，替换面板地址、实例 ID、团队 ID 及本人拥有的 Agent ID。
+在终端和宿主进程的环境中设置业务用户的 `TDAI_USER_KEY`。请勿把密钥写入项目、命令历史或插件。开始菜单和 Dock 启动的进程可能读不到当前终端的变量。先完全退出 App 或 IDE，再在同一个终端中设置变量并启动宿主。
+
+- Windows PowerShell 可运行 `$env:TDAI_USER_KEY = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString TDAI_USER_KEY)).Password`，在隐藏输入提示中粘贴密钥。检查托盘进程也已退出，用 `& "C:\实际路径\应用.exe"` 启动，路径换成对应程序的完整路径。
+- macOS 用 ⌘Q 退出，在 zsh 运行 `read -rs TDAI_USER_KEY`，粘贴密钥并回车，再运行 `export TDAI_USER_KEY`。在 Finder 中右键应用并选择「显示包内容」，把 `Contents/MacOS` 下的主程序拖进这个终端并回车。
+
+每次重新启动桌面宿主都要确保它能继承变量。终端的 `doctor` 只验证当前命令的环境。安装完成后在宿主中新建会话，调用插件的 `status` 工具确认授权。若诊断提示缺少 SQLite 或 Map.groupBy，请检查宿主 PATH 中的 `node`，使用启用 SQLite 的 Node.js 24 并重启。
+
+进入解压目录，替换面板地址、实例 ID、团队 ID 及本人拥有的 Agent ID。
 
 ```sh
 node src/manage.mjs install

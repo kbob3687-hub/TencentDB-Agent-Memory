@@ -131,6 +131,12 @@ function Target({ scope }: { scope: string }) {
             {t('menu.api_keys')} →
           </Link>
         </small>
+        <details>
+          <summary>{t('guide.agy.desktop')}</summary>
+          <p>{t('guide.agy.windows')}</p>
+          <p>{t('guide.agy.mac')}</p>
+          <p>{t('guide.agy.restart')}</p>
+        </details>
         {!secure && (
           <small className="guide-mode-notice" role="alert">
             {t('guide.agy.https')}

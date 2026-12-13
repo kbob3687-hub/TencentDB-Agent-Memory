@@ -6,7 +6,14 @@
 
 Use Node.js 24 and `agy` on the host PATH. Ask the administrator for a Panel URL, instance ID, team ID and an Agent you own. Core and Panel must support Antigravity protocol 1 with deduplicated capture. Wiki and CodeGraph also need MemoryKnowledge. Keep your model settings unchanged. Use HTTPS except for local loopback development.
 
-Set `TDAI_USER_KEY` to your business user's key in the environment inherited by the terminal and the host. Never put credentials in the project, shell history or the plugin. From this extracted directory, replace the example values and run the following commands.
+Set `TDAI_USER_KEY` to your business user's key in the environment inherited by the terminal and the host. Never put credentials in the project, shell history or the plugin. Apps launched from the Start menu or Dock can miss temporary shell variables. Fully quit the App or IDE before launching it from the terminal where you set the variable.
+
+- Windows PowerShell — Run `$env:TDAI_USER_KEY = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString TDAI_USER_KEY)).Password` and paste the key at the masked prompt. Exit any tray process too. Use `& "C:\path\to\app.exe"` with the full executable path.
+- macOS — Quit with ⌘Q. In zsh run `read -rs TDAI_USER_KEY`, paste the key and press Return, then run `export TDAI_USER_KEY`. In Finder, right-click the app, choose Show Package Contents and drag the executable from `Contents/MacOS` into that terminal. Press Return.
+
+Launch from a configured shell each time. Terminal `doctor` checks its own environment. After installation, call the plugin's `status` tool in a new conversation to confirm the host has access. If SQLite or Map.groupBy is missing, check the host PATH, use Node.js 24 with SQLite enabled and restart.
+
+From this extracted directory, replace the example values and run the following commands.
 
 ```sh
 node src/manage.mjs install
