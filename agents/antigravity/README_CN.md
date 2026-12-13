@@ -27,6 +27,6 @@ node src/manage.mjs status --workspace "PROJECT"
 
 ## 升级和排障
 
-先备份元数据、对话存储和用户私有状态。保留旧包。从新包执行 `node src/manage.mjs upgrade`，再执行 doctor。若要回退，从旧包执行 upgrade。工作区用户保留同一个 `--workspace` 参数。服务端回退按前端、插件、Panel 后端、Core 的顺序，保留会话绑定和去重表。旧版 Panel 或 Core 缺少协议能力时停止采集，先升级服务端。
+先备份元数据、对话存储和用户私有状态。保留旧包。从新包执行 `node src/manage.mjs upgrade`，再执行 doctor。本地 SQLite 状态迁移到版本 2 后，旧版客户端无法直接打开。回退到版本 1 前关闭宿主，另存新状态目录，恢复配套旧备份，从旧包执行 upgrade 并核对备份后的待同步项。工作区用户保留同一个 `--workspace` 参数。服务端回退按前端、插件、Panel 后端、Core 的顺序，保留会话绑定和去重表。旧版 Panel 或 Core 缺少协议能力时停止采集，先升级服务端。
 
 同步前保留宿主日志，检查 status 和 doctor 的 pending。401 时在原账号下更新密钥并重启宿主，403 时检查成员身份、Agent 归属和资产配装。遇到绑定或正文冲突，核对旧配置和日志位置。按[恢复步骤](asset-import.md)重发同一事件。卸载用 `node src/manage.mjs uninstall`。本地进度和档案保留在 `~/.tdam/antigravity` 或 `TDAI_AGY_STATE_DIR`，重装后可继续同步。自行清理环境中的凭据。

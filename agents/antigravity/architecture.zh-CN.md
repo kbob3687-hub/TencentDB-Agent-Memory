@@ -60,19 +60,22 @@ stdio MCP 的工具请求没有可靠的宿主会话 ID。每个 MCP 服务绑�
 
 ## 5. 服务接口和四类资产
 
-插件访问的公共前缀拟为 `/api/v1/native/antigravity`，目标协议共 **5 个 Panel POST 接口**。复用现有 `/api/v1` 请求头和响应封装，同时检查 HTTP 状态和业务码。服务端根据已校验的调用者和绑定生成内部隔离字段。插件协议包含版本号，服务端在绑定响应中返回兼容版本和可用资产能力。
+插件访问的公共前缀为 `/api/v1/native/antigravity`，当前共 **7 个 Panel POST 接口**。复用现有 `/api/v1` 请求头和响应封装，同时检查 HTTP 状态和业务码。服务端根据已校验的调用者和绑定生成内部隔离字段。插件协议包含版本号，服务端在绑定响应中返回兼容版本和可用资产能力。
 
 | 新增操作 | 请求与返回要点 | 现有服务能力 |
 |---|---|---|
+| `POST /binding/check` | 目标和可选的宿主会话 ID → 已授权的用户、协议和能力 | doctor、MCP status 只读检查。指定会话时要求绑定已存在且匹配。无会话时不访问绑定表 |
 | `POST /binding/resolve` | 显式目标和宿主会话 ID → 已授权的绑定、用户 ID、协议版本、能力 | Panel 校验用户凭据，Core 复核用户、Team、Agent、Task 并固定绑定。续传重新验证权限 |
 | `POST /context` | `startup` 或 `turn`、问题、可选 `include_assets` 及正整数 `read_timeout_ms` | 保留自身 `profile`、`scenarios` 或 `items`。可选 `shared[]` 含 `asset_id`、`agent_id` 和同结构的记忆。`asset_page` 为目录首页，`null` 表示不可用。`context_unavailable` 和 `search_degraded` 区分整路不可用与搜索预算耗尽 |
 | `POST /capture/append`、`POST /capture/status` | 绑定、通道、步骤和片段。追加请求携带事件 ID 与内容 | 首次成功 `duplicate: false`，已提交重放 `duplicate: true` 并返回原结果。状态接口将已提交结果对外标为 `confirmed` |
 | `POST /assets/query` | 绑定、有限的操作名、资产或查询参数 → 授权结果和可继续读取的引用 | 对话检索、场景读取、Skill 列表／详情／文件。Wiki 和 CodeGraph 通过已绑定的 Knowledge 服务执行 `/v3/tools/list`、`/v3/tools/call` |
 | `POST /skill/flush` | 管理命令携带绑定和会话 ID，显式请求归档已追加的 Skill 素材 | 校验 Agent 所有者写权限，调用 Core 的 `/v3/skill/conversation/force-archive` |
 
+MCP 查询直接访问 `assets/query`，省略会话 ID。每次仍验证身份、目标和资产权限。会话原文列表 `conversation.query`、自动上下文、采集、状态查询和归档操作仍需会话 ID。Knowledge 不可用时，工具目录和读取返回 `503 KNOWLEDGE_UNAVAILABLE`。
+
 绑定引用与实例和调用者关联。每次使用都复核当前授权，持有引用本身不构成授权。读接口返回 `data`、`trace_id` 和分资产状态，以便区分“没有命中”和“该服务暂不可用”。写接口按 `event_id` 返回通道、状态、可用的后端记录 ID 和失败原因。过期身份提示重新配置，权限拒绝停止相关通道，同一事件 ID 的内容发生变化时返回 `409 EVENT_CONFLICT`，调用方报告源日志位置并停止重试该项。HTTP 成功但业务码失败时保留未确认状态，不推进游标。
 
-**Chat Memory** 按真实来源分区查询。Core 先读可见配装目录，首页不完整时按 `chat_memory` 类型分页发现，跳过自身，最多选两个共享资产。自动召回与显式查询均复核绑定及可见性，检查来源 Agent 仍有效且团队、所有者相符。共享读取不能获得来源写权限。来源丢失或撤权时自动召回跳过该项，显式读取返回 `403 ASSET_NOT_BOUND`。L0 确认只说明原消息已写入，L1–L3 可见时间取决于后端提炼。[Core 路由](../../MemoryCore/src/gateway/v2-router.ts) · [来源授权](../../MemoryCore/src/gateway/antigravity.ts)
+**Chat Memory** 按真实来源分区查询。Core 先读可见配装目录，首页不完整时按 `chat_memory` 类型分页发现，跳过自身，最多选两个共享资产。自动召回与显式查询均复核绑定及可见性，检查来源 Agent 仍有效且团队、所有者相符。本地 L1 保留调用方 Task 过滤，自动召回和显式查询借入来源时均只使用来源的 Team、用户和 Agent。共享读取不能获得来源写权限。来源丢失或撤权时自动召回跳过该项，显式读取返回 `403 ASSET_NOT_BOUND`。L0 确认只说明原消息已写入，L1–L3 可见时间取决于后端提炼。[Core 路由](../../MemoryCore/src/gateway/v2-router.ts) · [来源授权](../../MemoryCore/src/gateway/antigravity.ts)
 
 **Skill** 的目录和匹配结果可自动注入，正文与附件按需读取。管理员开启会话提炼后，单独提交业务相关、经过筛选的 `tool_call`／`tool_result`，通过同一个 `tool_call_id` 配对。附件仅允许读取已授权 Skill 内的资源路径。管理命令可显式触发该会话的 Skill 归档。提炼成功与否独立于 Chat Memory 的提交结果。[Skill 客户端](../../sdk/memory-core/typescript/src/v3/skill-client.ts)
 
@@ -95,6 +98,8 @@ MCP 对外工具拟用短名 `status`、`mem_find`、`chat_find`、`scene_read`�
 | 同键、不同摘要 | 在两种状态下均返回 `409 EVENT_CONFLICT`，保留原摘要和结果 | 报告冲突，不覆盖、不自动重发 |
 
 短 TTL 只决定 `in_progress` 何时可以重试。SQLite 和 MongoDB 都在占用操作里判断到期时间，不依赖后台定时删除。TTL 应覆盖正常下游写入超时并留有余量。`committed` 保留在历史可重放期间，已有成功结果保持稳定。
+
+**回执保留。** 新建状态记录写入毫秒创建和更新时间。旧行保留原值，无法从不可逆的绑定键判断旧记录是否来自 doctor，升级不会批量删除。默认保留已完成回执。只有确认历史重放期限后才在 Core 设置正整数 `TDAI_NATIVE_RECEIPT_RETENTION_DAYS`。它只为配置后新提交的回执设置到期时间。SQLite 在后续写入时按索引分批清理，每批最多 64 条。MongoDB 通过日期字段的 TTL 索引异步清理。会话绑定、写入中的租约和未设置到期时间的回执均保留。关闭配置不会撤销已写入的到期时间。清理后从另一设备重放旧日志可能重复入库。
 
 **接受的重复窗口。** L0 写入与去重表提交是两次持久化。如果 L0 已写入，Core 在标记 `committed` 前崩溃，TTL 到期后重试可能多写一条 L0。旧写入执行时间超过 TTL、与新尝试重叠时也有同类风险。设计接受这类重复，由后续提炼消化。若只是成功响应在网络中丢失，而表中已是 `committed`，则直接返回原 ID。验收时分别模拟这两种故障。
 
@@ -123,13 +128,13 @@ MCP 对外工具拟用短名 `status`、`mem_find`、`chat_find`、`scene_read`�
 
 **打包与安装。** 交付可分发的插件目录和压缩包，根目录含 `plugin.json`、`hooks.json`、`mcp_config.json`、用户说明及图标，业务逻辑以可直接运行的 Node 产物随包交付。Hook 命令以插件根目录为工作目录。MCP 用独立参数传入插件脚本路径。安装器支持用户级和工作区级，检测同名重复生效，合并已有配置并可回滚。首次启用时展示采集范围、选择绑定，分别控制召回、对话采集和含工具内容的 Skill 提炼。只读使用者可只启用查询。
 
-**管理入口。** 安装包提供 `setup`、`status`、`sync`、`doctor`、`uninstall`，并提供显式的 Skill 强制归档入口。`sync` 对未确认位置直接重发 append。两类进程按约定共用用户私有状态目录，路径独立于插件版本和工作区。升级时迁移版本化状态，保留旧游标、档案和绑定，失败可回退。卸载前报告待同步项，默认保留可恢复状态，清理凭据和本地状态由用户明确选择。面板的原生插件卡片展示 Panel URL、实例和安装方式，不生成模型 `baseURL`。服务端先于客户端升级。旧 Panel 或回执能力缺失时提示版本要求，避免悄悄切换为无去重写入。[Google 插件安装与验证](https://antigravity.google/docs/build-plugins/) · [Panel 指南入口](../../MemoryPanel/web/src/pages/GuidePage/index.tsx)
+**管理入口。** 安装包提供 `setup`、`status`、`sync`、`doctor`、`uninstall`，并提供显式的 Skill 强制归档入口。`sync` 对未确认位置直接重发 append。两类进程按约定共用用户私有状态目录，路径独立于插件版本和工作区。本地 SQLite 升级到 `user_version=2` 并启用 WAL。建表只发生在迁移事务中。PreInvocation 命中当前身份时使用只读连接。迁移和密钥变化后重新核验身份时可能打开写连接。旧客户端拒绝打开版本 2，回退时请恢复升级前备份并复核其后产生的待同步项。卸载前报告待同步项，默认保留可恢复状态，清理凭据和本地状态由用户明确选择。面板的原生插件卡片展示 Panel URL、实例和安装方式，不生成模型 `baseURL`。服务端先于客户端升级。旧 Panel 或回执能力缺失时提示版本要求，避免悄悄切换为无去重写入。[Google 插件安装与验证](https://antigravity.google/docs/build-plugins/) · [Panel 指南入口](../../MemoryPanel/web/src/pages/GuidePage/index.tsx)
 
 ## 8. 分层交付与升级顺序
 
 | 交付顺序 | 文件与交付物 | 独立验收 |
 |---|---|---|
-| 1 · 服务端（Core + Panel） | `MemoryCore/src/gateway/`、`MemoryCore/src/metadata/` 和 `MemoryPanel/src/panel/http/`。交付固定会话绑定、两态去重表、五个 Panel 接口及协议契约 | 直接调用 HTTP 接口，在 SQLite、MongoDB 上验证迁移、权限、并发占用、TTL 重试、冲突和重复返回原 ID。已有客户端可继续使用原有接口 |
+| 1 · 服务端（Core + Panel） | `MemoryCore/src/gateway/`、`MemoryCore/src/metadata/` 和 `MemoryPanel/src/panel/http/`。交付固定会话绑定、两态去重表、七个 Panel 接口及协议契约 | 直接调用 HTTP 接口，在 SQLite、MongoDB 上验证迁移、权限、并发占用、TTL 重试、冲突和重复返回原 ID。已有客户端可继续使用原有接口 |
 | 2 · 插件与导入 | `adapters/antigravity/`、`agents/asset-import.ts`。交付 Hook、MCP、解析器、管理命令、打包脚本、脱敏样本与历史导入。线上和离线共用绑定与事件 ID | 对接已部署的服务端，通过命令行完成安装、宿主加载、召回、采集和导入。验证 Stop 与导入同时上报、相同文字的不同轮次及分通道补导 |
 | 3 · 前端与文档 | `MemoryPanel/web/src/pages/GuidePage/`、前端翻译、`agents/antigravity/` 使用指南、根目录双语 README／INSTALL、`agents/README.md`、CHANGELOG。面板使用插件提供的安装包和命令 | 在已部署服务端、已发布插件安装包的环境，从空配置按面板指引完成安装、绑定、对话归档和历史导入 |
 
