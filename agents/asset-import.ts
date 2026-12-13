@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
 
@@ -1198,6 +1198,7 @@ interface CliOpts {
   command: 'import';
   dryRun?: boolean;
   skillsDir?: string;
+  pluginDir?: string;
   agentId?: string;
   teamId?: string;
   teamName?: string;
@@ -1242,6 +1243,7 @@ function parseCli(argv: string[]): CliOpts {
       source: { type: 'string', default: 'auto' },
       'dry-run': { type: 'boolean' },
       'skills-dir': { type: 'string' },
+      'plugin-dir': { type: 'string' },
     },
   });
   const command: CliOpts['command'] = 'import';
@@ -1255,6 +1257,7 @@ function parseCli(argv: string[]): CliOpts {
     command,
     dryRun: values['dry-run'],
     skillsDir: values['skills-dir'],
+    pluginDir: values['plugin-dir'],
     agentId: values['agent-id'],
     teamId: values['team-id'],
     teamName: values['team-name'],
@@ -1357,11 +1360,31 @@ async function selectItems<T>(
   return items;
 }
 
+// Load only the repository's plugin or an explicitly selected trusted package.
+// Never execute a plugin discovered by scanning a project's .agents directory.
+async function loadAntigravity(pluginDir?: string) {
+  const root = pluginDir ? resolve(pluginDir) : fileURLToPath(new URL('../adapters/antigravity/', import.meta.url));
+  const entry = join(root, 'src', 'manage.mjs');
+  const client = join(root, 'src', 'client.mjs');
+  const manifest = join(root, 'plugin.json');
+  const hint = 'Use the full repository or --plugin-dir pointing to a trusted, freshly extracted tdam ZIP';
+  try {
+    if (JSON.parse(readFileSync(manifest, 'utf8')).name !== 'tdam') throw new Error(hint);
+    const { importHistory } = await import(pathToFileURL(entry).href);
+    const { profile } = await import(pathToFileURL(client).href);
+    if (typeof importHistory !== 'function' || typeof profile !== 'function') throw new Error(hint);
+    return { importHistory, profile };
+  } catch (err) {
+    if (err instanceof SyntaxError || ['ENOENT', 'ERR_MODULE_NOT_FOUND'].includes((err as NodeJS.ErrnoException).code ?? ''))
+      throw new Error(hint);
+    throw err;
+  }
+}
+
 async function importAntigravity(opts: CliOpts, env: NodeJS.ProcessEnv): Promise<void> {
   if (opts.target !== 'agent' || opts.agentName || opts.teamName)
     throw new Error('Use a fixed Antigravity profile or specify --team-id and --agent-id');
-  const { importHistory } = await import('../adapters/antigravity/src/manage.mjs');
-  const { profile } = await import('../adapters/antigravity/src/client.mjs');
+  const { importHistory, profile } = await loadAntigravity(opts.pluginDir);
   const scoped = {
     ...env,
     TDAI_TEAM_ID: opts.teamId || env.TDAI_TEAM_ID,
@@ -1440,6 +1463,7 @@ async function main(): Promise<void> {
   if (opts.envFile) loadEnvFile(opts.envFile, env);
   const adapter = ADAPTERS[resolveSource(opts.source, opts.workspace, env)];
   if ('importAssets' in adapter) return adapter.importAssets(opts, { ...process.env, ...env });
+  if (opts.pluginDir) throw new Error('--plugin-dir requires --source antigravity');
   // Legacy scanners read their own home-directory overrides from the CLI environment.
   if (opts.envFile) Object.assign(process.env, env);
   if (opts.userKey) process.env.TDAI_USER_KEY = opts.userKey;

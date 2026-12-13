@@ -124,7 +124,7 @@ MCP 对外工具拟用短名 `status`、`mem_find`、`chat_find`、`scene_read`�
 
 ## 7. 历史导入与安装运维
 
-**历史导入。** 在 `agents/asset-import.ts` 注册 `--source antigravity`，沿用现有的交互式列举、目标选择、`--extract memory|skill|both` 和退出码约定。为该来源新增只读的 `--dry-run` 预演。显式来源优先，自动发现采用宿主专属日志证据。通用 `.agents/` 目录也可能属于 Codex。只扫描用户选择的目录及账户，展示会话数、Skill 数及目标。独立 Skill 文件走已有 `/api/v1/skill/create` 语义。会话历史复用插件解析器及新的带回执写入入口。通用导入器为 Antigravity 提供按通道的增量完成判定，保留其他来源的原行为。`--force` 可以重扫，不能令已确认的事件重复落库。必须覆盖“先导入 memory，稍后补 skill”和“历史导入与在线 Stop 同时处理同一段日志”。[现有资产导入实现](../asset-import.ts)
+**历史导入。** `agents/asset-import.ts` 在统一的 `ADAPTERS` 中注册 Antigravity，通过异步导入接口复用插件的会话解析和归档逻辑。完整仓库直接加载插件源码，单独复制脚本时可用 `--plugin-dir` 指定可信解压目录。导入配置按调用传入，预演与写入共用目标。沿用现有的交互式列举、目标选择、`--extract memory|skill|both` 和退出码约定。为该来源新增只读的 `--dry-run` 预演。显式来源优先，自动发现采用宿主专属日志证据。通用 `.agents/` 目录也可能属于 Codex。只扫描用户选择的目录及账户，展示会话数、Skill 数及目标。独立 Skill 文件走已有 `/api/v1/skill/create` 语义。会话历史复用插件解析器及新的带回执写入入口。通用导入器为 Antigravity 提供按通道的增量完成判定，保留其他来源的原行为。`--force` 可以重扫，不能令已确认的事件重复落库。必须覆盖“先导入 memory，稍后补 skill”和“历史导入与在线 Stop 同时处理同一段日志”。[现有资产导入实现](../asset-import.ts)
 
 **打包与安装。** 交付可分发的插件目录和压缩包，根目录含 `plugin.json`、`hooks.json`、`mcp_config.json`、用户说明及图标，业务逻辑以可直接运行的 Node 产物随包交付。Hook 命令以插件根目录为工作目录。MCP 用独立参数传入插件脚本路径。安装器支持用户级和工作区级，检测同名重复生效，合并已有配置并可回滚。首次启用时展示采集范围、选择绑定，分别控制召回、对话采集和含工具内容的 Skill 提炼。只读使用者可只启用查询。
 

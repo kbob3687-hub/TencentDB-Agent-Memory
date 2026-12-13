@@ -5,7 +5,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,6 +37,29 @@ test('the seven existing history adapters keep explicit selection and JSONL over
     const sessions = ADAPTERS[kind].scanSessionsOverride(kind, file);
     assert.deepEqual(sessions.map((s) => s.messages.map((m) => m.content)), [['retained', 'done']], kind);
   }
+});
+
+test('native imports use the registry and a copied entry can load a trusted extracted plugin', (t) => {
+  const home = sandbox(t);
+  const entry = join(home, 'asset-import.ts');
+  const plugin = join(home, 'tdam package');
+  cpSync(new URL('../../../agents/asset-import.ts', import.meta.url), entry);
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const run = (...args) => spawnSync(process.execPath, [entry, '--source', 'antigravity', '--dry-run', ...args],
+    { env, cwd: home, encoding: 'utf8' });
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--plugin-dir/);
+  assert.doesNotMatch(missing.stderr, /Cannot find module/);
+  mkdirSync(join(plugin, 'src'), { recursive: true });
+  const src = new URL('../src/', import.meta.url);
+  cpSync(new URL('../plugin.json', import.meta.url), join(plugin, 'plugin.json'));
+  for (const file of readdirSync(src)) cpSync(new URL(file, src), join(plugin, 'src', file));
+  const result = run('--plugin-dir', plugin);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).summary.scanned, 0);
+  assert.equal(ADAPTERS.antigravity.kind, 'antigravity');
+  assert.equal(typeof ADAPTERS.antigravity.importAssets, 'function');
 });
 
 test('CLI overrides and env files stay local to the native import, including on failure', (t) => {

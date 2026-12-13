@@ -34,7 +34,15 @@ node agents/asset-import.ts --source antigravity --workspace "PROJECT" --session
 node agents/asset-import.ts --source antigravity --workspace "PROJECT" --sessions UUID --extract skill
 ```
 
-不指定会话时，交互终端可以选择具体会话。自动化全量发送需明确加 `--yes`。显式来源优先，通用 `.agents` 目录本身无法证明有 Antigravity 历史。请保留仓库中的 `adapters/antigravity`。每次按原始日志重扫，`--force` 不会绕过去重。
+不指定会话时，交互终端可以选择具体会话。自动化全量发送需明确加 `--yes`。显式来源优先，通用 `.agents` 目录本身无法证明有 Antigravity 历史。在完整仓库中默认使用 `adapters/antigravity`。每次按原始日志重扫，`--force` 不会绕过去重。
+
+如果只复制了 `asset-import.ts`，请从面板重新下载并解压最新的 tdam 包。用 `--plugin-dir` 指定含有 `plugin.json` 的可信目录。这个选项会加载目录中的代码。脚本不会自动执行项目里发现的插件。仅导入会话时也可以直接使用上面的包内命令。
+
+```sh
+node asset-import.ts --source antigravity --plugin-dir "PATH_TO_TDAM" --sessions UUID --extract memory --dry-run
+```
+
+预演和写入共用同一个目标配置。指定 `--team-id` 或 `--agent-id` 会覆盖本次导入目标。环境变量优先于 `--env-file` 里的同名值，两者均优先于已保存的档案。Antigravity 导入只在本次调用中使用这些设置。
 
 独立的 Skill 目录单独指定。DIR 下每个子目录包含一份 `SKILL.md`，可带 `scripts`、`references`、`assets` 或 `agents` 资源目录。只选择已检查过的目录。下面的命令不扫描会话。实际导入复用 Panel 的 `/api/v1/skill/create`，同名跳过。
 
