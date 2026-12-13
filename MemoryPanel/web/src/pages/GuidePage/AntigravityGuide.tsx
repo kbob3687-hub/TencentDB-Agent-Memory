@@ -5,9 +5,10 @@ import { Link } from 'react-router-dom';
 import { useAgents, useTeams } from '@/services';
 import { useAuthStore } from '@/stores/auth';
 import { CopyButton } from './CopyButton';
+import { version } from '../../../../../adapters/antigravity/plugin.json';
 
 const cli = 'node src/manage.mjs';
-const bundle = 'tdam-0.2.0.zip';
+const bundle = `tdam-${version}.zip`;
 // Only interpolate simple IDs into commands shared between PowerShell and POSIX shells.
 const safeId = /^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$/;
 const conversationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

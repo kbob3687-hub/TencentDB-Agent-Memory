@@ -13,6 +13,8 @@ on:
       - 'MemoryKnowledge/src/store/wiki-service.ts'
       - 'MemoryCore/**'
       - 'MemoryPanel/**'
+      - 'deploy/panel-knowledge-combined/**'
+      - 'deploy/dockerhub/publish.sh'
 permissions:
   contents: read
 jobs:
@@ -35,7 +37,10 @@ jobs:
         working-directory: MemoryCore
       - run: node --import tsx scripts/test-antigravity-state.ts --mongo
         working-directory: MemoryCore
-      - run: python3 -m zipfile -e MemoryPanel/web/public/downloads/tdam-0.2.0.zip candidate
+      - name: Extract plugin from the tested commit
+        run: |
+          python3 adapters/antigravity/package.py dist
+          python3 -m zipfile -e dist/tdam-*.zip candidate
       - run: node adapters/antigravity/test/smoke.mjs --fixture
         env:
           TDAI_TEST_CANDIDATE_DIR: ${{ github.workspace }}/candidate
@@ -55,7 +60,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python adapters/antigravity/package.py dist --check-panel
+      - name: Verify clean source distribution
+        shell: bash
+        run: |
+          test -z "$(git ls-files 'MemoryPanel/web/public/downloads/tdam-*.zip')"
+          python adapters/antigravity/test/packaging.py
+      - name: Build Panel from a clean checkout
+        if: runner.os == 'Linux'
+        run: |
+          sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/web/package-lock.json
+          npm ci --prefix MemoryPanel/web --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm run build --prefix MemoryPanel/web
+      - name: Generate the Panel download for distribution tests
+        if: runner.os != 'Linux'
+        run: python adapters/antigravity/package.py --worktree --update-panel
+      - name: Compare Panel download with independent Git build
+        run: python adapters/antigravity/package.py dist --check-panel
       - run: node --test --test-concurrency=1 adapters/antigravity/test/transcript.test.mjs adapters/antigravity/test/candidate.test.mjs adapters/antigravity/test/importer.test.mjs adapters/antigravity/test/recovery.test.mjs
       - run: python adapters/antigravity/test/ci-agy.py
       - run: node --test adapters/antigravity/test/distribution.test.mjs
@@ -64,16 +84,34 @@ jobs:
         env:
           TDAI_TEST_CANDIDATE_DIR: ${{ github.workspace }}/candidate
         run: |
-          python -m zipfile -e MemoryPanel/web/public/downloads/tdam-0.2.0.zip candidate
-          sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/web/package-lock.json
-          npm ci --prefix MemoryPanel/web --registry=https://registry.npmjs.org --replace-registry-host=always
+          cmp dist/tdam-*.zip MemoryPanel/web/dist/downloads/tdam-*.zip
+          python -m zipfile -e dist/tdam-*.zip candidate
           npm test --prefix MemoryPanel/web -- --maxWorkers=2 --minWorkers=1
-          npm run build --prefix MemoryPanel/web
-          cmp MemoryPanel/web/dist/downloads/tdam-0.2.0.zip MemoryPanel/web/public/downloads/tdam-0.2.0.zip
       - uses: actions/upload-artifact@v4
         with:
           name: tdam-${{ runner.os }}-${{ github.sha }}
           path: dist/tdam-*.zip
+
+  docker-downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare both Docker UI builds with the source commit
+        run: |
+          set -euo pipefail
+          python3 adapters/antigravity/package.py dist
+          sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/web/package-lock.json
+          # Neither image may depend on a developer's existing ZIP.
+          test -z "$(find MemoryPanel/web/public/downloads -name 'tdam-*.zip')"
+          ctx="$RUNNER_TEMP/memory-hub"
+          PREPARE_ONLY=1 CTX_DIR="$ctx" bash deploy/panel-knowledge-combined/build.sh
+          docker build --target ui-builder --build-arg APT_MIRROR=deb.debian.org \
+            -t tdam-panel-ui -f MemoryPanel/docker/local/Dockerfile.local .
+          docker build --target panel-ui-builder -t tdam-hub-ui "$ctx"
+          for image in tdam-panel-ui tdam-hub-ui; do
+            docker run --rm --network none "$image" sh -c 'cat dist/downloads/tdam-*.zip' | cmp - dist/tdam-*.zip
+          done
 
   verify-archives:
     needs: candidate
