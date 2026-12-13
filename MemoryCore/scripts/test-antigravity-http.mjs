@@ -25,11 +25,11 @@ async function port() {
   return n;
 }
 
-async function start(children, dir, entry, env, url, executable = process.execPath) {
+async function start(children, dir, entry, env, url, executable = process.execPath, ipc = false) {
   const child = spawn(executable, ['--import', 'tsx', ...(Array.isArray(entry) ? entry : [entry])], {
     cwd: join(repo, dir),
     env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', ...(ipc ? ['ipc'] : [])],
     windowsHide: true,
   });
   children.push(child);
@@ -50,7 +50,7 @@ async function start(children, dir, entry, env, url, executable = process.execPa
         .then((r) => r.ok)
         .catch(() => false)
     )
-      return;
+      return child;
     await delay(250);
   }
   throw Error(dir + ' health check timed out: ' + stderr);
@@ -72,10 +72,14 @@ async function call(url, path, key, body, internal = false) {
       res.status,
       envelope.code === 0 ? 200 : envelope.code >= 400 && envelope.code < 600 ? envelope.code : 502,
     );
-  if (envelope.code !== 0) throw Error(path + ' ' + envelope.code + ' ' + envelope.message);
+  if (envelope.code !== 0) {
+    const error = Error(path + ' ' + envelope.code + ' ' + envelope.message);
+    error.retryAfterMs = envelope.data?.retry_after_ms;
+    throw error;
+  }
   return envelope.data;
 }
-export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}) {
+export async function withNativeTestbed({ startKnowledge, verify, testLlm, recovery = false } = {}) {
   const work = await mkdtemp(join(tmpdir(), 'tdam-smoke-'));
   const children = [];
   children.enqueued = new Set();
@@ -97,9 +101,11 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     if (testLlm && (new URL(testLlm).hostname !== '127.0.0.1' || new URL(testLlm).protocol !== 'http:'))
       throw Error('The extraction smoke test expects a local inference server on 127.0.0.1');
     await writeFile(cfg, yaml.replace('https://api.openai.com/v1', testLlm || 'http://127.0.0.1:1/v1'));
-    await launch(
+    const startCore = (interrupt = false) => launch(
       'MemoryCore',
-      'src/gateway/server.ts',
+      interrupt
+        ? ['--import', './scripts/fixtures/antigravity-interrupt.mjs', 'src/gateway/server.ts']
+        : 'src/gateway/server.ts',
       {
         STORE_MODE: 'sqlite',
         TDAI_GATEWAY_PORT: String(corePort),
@@ -113,7 +119,10 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
         TDAI_LLM_API_KEY: 'offline-test',
       },
       core,
+      process.execPath,
+      interrupt,
     );
+    const coreChild = await startCore(recovery);
     const admin = 'sk-mem-' + randomBytes(16).toString('hex');
     const meta = (action, key, body) => call(core, '/v3/meta/' + action, key, body, true);
     await call(
@@ -364,6 +373,9 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     const saved = await query();
     assert.equal(saved.messages.length, 3);
     assert.equal(saved.messages.filter((m) => m.content === events[1].content).length, 2);
+    if (recovery) {
+      await checkRecovery({ coreChild, startCore, work, core, key, native, user, scope: target() });
+    }
     await verify?.({
       work,
       repo,
@@ -391,7 +403,7 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     for (const child of children.reverse()) {
       if (child.exitCode === null && child.signalCode === null) {
         const closed = once(child, 'close');
-        child.kill();
+        child.kill(child.connected ? 'SIGKILL' : 'SIGTERM');
         await closed;
       }
     }
@@ -403,5 +415,104 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     });
   }
 }
+
+// The client submits a transcript one event at a time. Interrupt several requests
+// in a single crash so both channels see the same restart and real 60s lease.
+async function checkRecovery({ coreChild, startCore, work, core, key, native, user, scope }) {
+  const target = { ...scope, session_id: 'agy-' + randomUUID() };
+  const append = (body) => native('capture/append', { ...target, ...body });
+  const status = (body) => native('capture/status', { ...target, ...body });
+  const query = async () => (await native('assets/query', { ...target, operation: 'conversation.query' })).messages;
+  const event = (step, content) => ({ step, fragment: 0, role: 'user', content });
+  await native('binding/resolve', target);
+  const first = { channel: 'chat', event: event(0, 'confirmed prefix') };
+  const race = await Promise.allSettled(Array.from({ length: 4 }, () => append(first)));
+  const winners = race.filter((r) => r.status === 'fulfilled' && r.value.duplicate === false);
+  assert.equal(winners.length, 1);
+  const original = winners[0].value;
+  for (const r of race) {
+    if (r.status === 'rejected') assert.match(r.reason.message, /409 IN_PROGRESS/);
+    else assert.equal(r.value.record_id, original.record_id);
+  }
+  assert.equal((await status({ ...first, channel: 'skill' })).status, 'missing');
+  await assert.rejects(status({ ...first, channel: 'unknown' }), /400 INVALID_CAPTURE_CHANNEL/);
+
+  const positions = ['claimed', 'written', 'committed'];
+  const requests = ['chat', 'skill'].flatMap((channel) =>
+    positions.map((point, i) => ({
+      point, body: {
+        channel,
+        event: channel === 'skill' && point === 'claimed'
+          ? { ...event(0, 'tool input'), role: 'tool_pair', tool_name: 'lookup', result: 'tool output' }
+          : event(i + 1, channel + ' ' + point),
+      },
+    })),
+  );
+  const held = [];
+  const signal = () => once(coreChild, 'message', { signal: AbortSignal.timeout(45_000) }).then(([msg]) => msg);
+  for (const { point, body } of requests) {
+    const armed = signal();
+    coreChild.send(point);
+    assert.equal(await armed, 'armed');
+    const paused = signal();
+    const request = call(core, '/v3/native/antigravity/capture/append', key,
+      { ...target, user_id: user.user_id, ...body }, true).catch((error) => error);
+    assert.equal(await Promise.race([paused, request]), point);
+    held.push(request);
+  }
+  const closed = once(coreChild, 'close');
+  coreChild.kill('SIGKILL');
+  await closed;
+  for (const result of await Promise.all(held)) assert.ok(result instanceof TypeError, 'connection lost before ACK');
+  await startCore(); // No instrumentation on the replacement process.
+
+  const skillDir = join(work, 'data', 'skill_buffer', user.user_id, target.team_id, target.agent_id, target.session_id);
+  const readSkill = async (path) => JSON.parse(await readFile(path, 'utf8')).messages;
+  const contents = (rows) => rows.map((m) => m.content).sort();
+  const before = await query();
+  assert.deepEqual(contents(before), ['chat committed', 'chat written', 'confirmed prefix']);
+  const buffered = await readSkill(join(skillDir, 'data-current.jsonl'));
+  assert.deepEqual(contents(buffered), ['skill committed', 'skill written']);
+  const replay = await append(first);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.record_id, original.record_id);
+  for (const { point, body } of requests) {
+    const receipt = await status(body);
+    assert.equal(receipt.status, point === 'committed' ? 'confirmed' : 'in_progress');
+    if (body.channel === 'skill') assert.equal(receipt.record_id, undefined);
+    await assert.rejects(append({ ...body, event: { ...body.event, content: 'changed' } }), /409 EVENT_CONFLICT/);
+  }
+  for (const { point, body } of requests) {
+    const saved = await append(body).catch(async (error) => {
+      assert.match(error.message, /409 IN_PROGRESS/);
+      const wait = error.retryAfterMs;
+      assert.ok(Number.isInteger(wait) && wait > 0 && wait <= 60_000);
+      await delay(wait + 10);
+      return append(body);
+    });
+    assert.equal(saved.duplicate, point === 'committed');
+    if (point === 'committed' && body.channel === 'chat')
+      assert.equal(saved.record_id, before.find((m) => m.content === body.event.content).id);
+    const again = await append(body);
+    assert.equal(again.duplicate, true);
+    assert.deepEqual(again.result, saved.result);
+    assert.equal((await status(body)).status, 'confirmed');
+  }
+  const after = await query();
+  assert.deepEqual(contents(after), ['chat claimed', 'chat committed', 'chat written', 'chat written', 'confirmed prefix']);
+  assert.equal(new Set(after.map((m) => m.id)).size, after.length);
+  const archive = await native('skill/flush', target);
+  assert.equal(archive.status, 'archived');
+  const archived = await readSkill(join(work, 'data', archive.archive_key));
+  assert.deepEqual(contents(archived), ['skill committed', 'skill written', 'skill written', 'tool input', 'tool output']);
+  const pair = archived.filter((m) => m.tool_call_id);
+  assert.deepEqual(pair.map((m) => m.role), ['tool_call', 'tool_result']);
+  assert.equal(pair[0].tool_call_id, pair[1].tool_call_id);
+  assert.equal((await native('skill/flush', target)).status, 'empty');
+  console.log('PASS Core SIGKILL + restart, 4 concurrent appends, replay of confirmed prefix');
+  console.log('PASS chat L0 rows before/after retry: claimed 0/1, written 1/2, committed 1/1 (original ID)');
+  console.log('PASS Skill messages before/after retry: claimed pair 0/2, written 1/2, committed 1/1');
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  await withNativeTestbed();
+  await withNativeTestbed({ recovery: true });
