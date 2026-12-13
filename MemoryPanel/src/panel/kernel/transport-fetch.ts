@@ -167,7 +167,8 @@ export async function executeMetaFetch<T>(
     });
     const env = (await resp.json().catch(() => null)) as RawEnvelope<unknown> | null;
     // Older gateways can send an HTML 404 for an unregistered route.
-    if (path === '/v3/native/antigravity/binding/resolve' && resp.status === 404) {
+    if ((path === '/v3/native/antigravity/binding/resolve' || path === '/v3/native/antigravity/binding/check') &&
+        resp.status === 404 && env?.message !== 'BINDING_NOT_FOUND') {
       throw new KernelFetchError(404, 'NATIVE_ROUTE_NOT_FOUND');
     }
     if (native && !resp.ok && env?.code === 0) {

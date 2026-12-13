@@ -122,7 +122,7 @@ interface MemoryBlockOut {
 }
 
 export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
-  for (const operation of ["binding/resolve", "capture/append", "capture/status", "context", "assets/query", "skill/flush"]) {
+  for (const operation of ["binding/check", "binding/resolve", "capture/append", "capture/status", "context", "assets/query", "skill/flush"]) {
     const path = "/native/antigravity/" + operation;
     api.post(path, validatePanelMetaHeaders(deps), async (c) => {
       const ctx = buildCtx(c);
@@ -185,7 +185,8 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
         ...(operation === "context" && typeof body.read_timeout_ms === "number" ? { read_timeout_ms: body.read_timeout_ms } : {}),
         asset_id: body.asset_id, path: body.path,
       });
-      if (operation === "binding/resolve") {
+      if (operation === "binding/resolve" || operation === "binding/check") {
+        if (response.code === 404 && response.message === "BINDING_NOT_FOUND") return respondEnvelope(c, response);
         const binding = response.data as { protocol_version?: unknown; capabilities?: unknown } | null;
         if (response.code === 404 || (response.code === 0 && (
           binding?.protocol_version !== 1 || !Array.isArray(binding.capabilities) ||

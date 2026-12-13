@@ -70,9 +70,12 @@ export async function profile(workspace, { local = false } = {}) {
   cfg.panel = url.href.replace(/\/+$/, '');
   return cfg;
 }
+export function readTarget(cfg) {
+  return { team_id: cfg.team, agent_id: cfg.agent, task_id: cfg.task };
+}
 export function target(cfg, id) {
   if (!uuid.test(id)) throw Error('Invalid conversation ID');
-  return { session_id: 'agy-' + id, team_id: cfg.team, agent_id: cfg.agent, task_id: cfg.task };
+  return { session_id: 'agy-' + id, ...readTarget(cfg) };
 }
 const upgrade = 'Upgrade Core and Panel to Antigravity protocol 1 with capture/append';
 function failure(message, permanent = true, envelope) {
@@ -108,14 +111,18 @@ export async function post(cfg, binding, action, fields = {}, retry = false) {
         },
         body: JSON.stringify({ ...fields, ...binding, user_id: cfg.userId }),
       });
-      const resolve = action === 'binding/resolve';
+      const resolve = action === 'binding/resolve' || action === 'binding/check';
       // A pre-native Panel may return its HTML application or a plain 404.
       const envelope = await response.json().catch((err) => {
         if (err.name !== 'SyntaxError') throw err;
         return null;
       });
       const code = Number(envelope?.code) || response.status;
-      if (resolve && ([404, 405, 426].includes(code) || (!envelope && response.ok)))
+      if (
+        resolve &&
+        envelope?.message !== 'BINDING_NOT_FOUND' &&
+        ([404, 405, 426].includes(code) || (!envelope && response.ok))
+      )
         throw failure(upgrade, true, envelope);
       if (response.ok && envelope?.code === 0) {
         const data = envelope.data;

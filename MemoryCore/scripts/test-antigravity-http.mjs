@@ -228,7 +228,18 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm, recov
       fragment: 0,
       role: 'user',
     }));
+    const unbound = { ...target(), session_id: undefined };
+    const protocol = await native('binding/check', unbound);
+    assert.equal(protocol.protocol_version, 1);
+    assert.equal(protocol.user_id, user.user_id);
+    assert.equal(protocol.session_id, undefined);
+    assert.ok(Array.isArray((await native('assets/query', { ...unbound, operation: 'assets.list' })).items));
+    await assert.rejects(native('binding/check', target()), /404 BINDING_NOT_FOUND/);
+    await assert.rejects(native('binding/check', unbound, other.default_user_key), /403 TARGET_NOT_WRITABLE/);
+    await assert.rejects(native('assets/query', { ...unbound, operation: 'conversation.query' }), /400 INVALID_BINDING/);
+    await assert.rejects(native('capture/append', { ...unbound, event: events[0] }), /400 INVALID_BINDING/);
     const binding = await native('binding/resolve', target());
+    assert.equal((await native('binding/check', target())).session_id, target().session_id);
     assert.equal(binding.protocol_version, 1);
     assert.equal(binding.user_id, user.user_id);
     assert.ok(binding.capabilities.includes('skill/flush'));

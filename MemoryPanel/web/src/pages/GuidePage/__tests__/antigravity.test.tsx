@@ -186,6 +186,7 @@ it.skipIf(!candidate)(
     for (const key of Object.keys(env)) if (key.startsWith('TDAI_')) delete env[key];
     Object.assign(env, { HOME: home, USERPROFILE: home, TDAI_USER_KEY: 'guide-test-key' });
     const events: string[] = [];
+    const diagnostics: unknown[] = [];
     const original = location.href;
     const panel = createServer(async (req, res) => {
       let text = '';
@@ -201,7 +202,11 @@ it.skipIf(!candidate)(
         return;
       }
       let data;
-      if (req.url === '/api/v1/native/antigravity/binding/resolve') {
+      if (req.url === '/api/v1/native/antigravity/binding/check') diagnostics.push(body.session_id);
+      if (
+        req.url === '/api/v1/native/antigravity/binding/check' ||
+        req.url === '/api/v1/native/antigravity/binding/resolve'
+      ) {
         data = { ...body, user_id: 'alice', protocol_version: 1, capabilities: ['capture/append'] };
       } else if (req.url === '/api/v1/native/antigravity/capture/append') {
         events.push(body.event_id);
@@ -264,6 +269,7 @@ it.skipIf(!candidate)(
       fireEvent.change(screen.getByRole('combobox'), { target: { value: 'agent-a' } });
       await run(/^node .* setup /);
       expect((await run(/^node .* doctor /)).protocol).toBe(1);
+      expect(diagnostics).toEqual([undefined]);
       expect(await run(/^node .* status /)).toMatchObject({ installed: true, agent: 'agent-a' });
       click(/Preview and import/);
       fireEvent.change(screen.getByRole('textbox'), { target: { value: uuid } });

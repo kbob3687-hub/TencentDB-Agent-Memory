@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile, lstat, realpath } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { profile, profilePath, post, readBudgets, target, uuid } from './client.mjs';
+import { profile, profilePath, post, readBudgets, readTarget, target, uuid } from './client.mjs';
 import { logs, archive } from './archive.mjs';
 import { checkSession, isolated, pending } from './state.mjs';
 
@@ -187,8 +187,8 @@ export async function manage(argv) {
       if (validation.status !== 0) throw Error('Installed plugin validation failed');
       report.version = JSON.parse(await readFile(join(dest, 'plugin.json'))).version;
       if (!cfg.key) throw Error('Missing TDAI_USER_KEY');
-      const ref = target(cfg, v.session || randomUUID());
-      const binding = v.session ? await checkSession(cfg, ref) : await post(cfg, ref, 'binding/resolve');
+      const ref = v.session ? target(cfg, v.session) : readTarget(cfg);
+      const binding = await post(cfg, ref, 'binding/check');
       return { ...report, protocol: binding.protocol_version, capabilities: binding.capabilities };
     } catch (err) {
       return { ...report, errors: [{ message: err.code || err.message, trace_id: err.trace_id }] };

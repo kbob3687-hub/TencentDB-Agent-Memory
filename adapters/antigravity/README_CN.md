@@ -25,7 +25,7 @@ Stop 从已确认的完整记录后继续读取。status 和 doctor 的 `isolate
 
 ## 检查接入结果
 
-确认 doctor 返回协议 1。重启宿主，在新会话中写入一条独特的项目约定。用 `chat_find` 查到原文后，等待服务端完成提炼。再开一个相同绑定的新会话，用 `mem_find` 验证召回。原文写入 L0 和提炼出 L1 分开确认。自动召回超时会返回空结果，宿主可继续工作。
+先升级 Core 和 Panel。doctor 与 MCP status 使用只读的 `binding/check`，返回协议 1。指定 `doctor --session UUID` 时只检查已有绑定。重启宿主，在新会话中写入一条独特的项目约定。用 `chat_find` 查到原文后，等待服务端完成提炼。再开一个相同绑定的新会话，用 `mem_find` 验证召回。原文写入 L0 和提炼出 L1 分开确认。自动召回超时会返回空结果，宿主可继续工作。
 
 只读服务 `mem` 提供 `status`、`mem_find`、`chat_find`、`scene_read`、`skill_find`、`skill_read`、`kb_list`、`kb_tools`、`kb_read`。查询共享资产时使用有权限的资产 ID。读取 Skill 附件时传相对路径。先用 `kb_tools` 获取知识工具清单，再用 `kb_read` 调用。权限逐次复核，借用资产不会获得源 Agent 的写权限。
 
@@ -44,4 +44,4 @@ node src/manage.mjs flush --session UUID
 
 插件采用至少一次投递。已提交的事件重放时返回原结果。如果数据写入后、去重记录提交前发生崩溃，租约到期后重试可能导致重复。
 
-从新包执行 `node src/manage.mjs upgrade` 升级。从保留的旧包执行相同命令可以回退。随后复查 doctor。运行 `node src/manage.mjs uninstall` 卸载托管插件，档案与进度保留在 `~/.tdam/antigravity` 或 `TDAI_AGY_STATE_DIR`。重装后可继续同步。环境中的密钥需另行清理。
+从新包执行 `node src/manage.mjs upgrade` 升级。本地 SQLite 升级到版本 2 并启用 WAL。升级前请关闭宿主并备份整个状态目录。回退至只支持版本 1 的旧包时，关闭宿主，保留新状态的副本，恢复配套旧备份并从旧包执行相同命令。用原始日志核对备份后的待同步项。随后复查 doctor。运行 `node src/manage.mjs uninstall` 卸载托管插件，档案与进度保留在 `~/.tdam/antigravity` 或 `TDAI_AGY_STATE_DIR`。重装后可继续同步。环境中的密钥需另行清理。

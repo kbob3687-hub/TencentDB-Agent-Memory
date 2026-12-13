@@ -195,3 +195,18 @@ test('a caller task filters local L1 only, shared recall matches explicit memory
   assert.deepEqual(seen.filter((s) => s.agentId === 'other').map((s) => s.taskId), [undefined, undefined]);
   assert.deepEqual(auto.data.shared[0].items, manual.data.items);
 });
+
+test('sessionless diagnostics and MCP reauthorize without touching native state', async () => {
+  const { read, metadata, asset } = fixture();
+  const bare = { session_id: undefined };
+  let authorizations = 0;
+  metadata.canCaptureNativeSession = async () => ++authorizations <= 2;
+  Object.defineProperty(metadata, 'nativeState', { get() { assert.fail('read accessed native state'); } });
+  assert.equal((await read(bare, 'binding/check')).data.protocol_version, 1);
+  const request = { ...bare, asset_id: asset.asset_id, operation: 'memory.find' };
+  assert.equal((await read(request, 'assets/query')).data.items[0].content, 'hit-other');
+  assert.equal((await read(request, 'assets/query')).status, 403);
+  assert.equal((await read(bare, 'context')).status, 400);
+  assert.equal((await read(bare, 'skill/flush')).status, 400);
+  assert.equal(authorizations, 3);
+});

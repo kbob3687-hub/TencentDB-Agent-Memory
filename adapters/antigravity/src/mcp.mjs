@@ -1,8 +1,7 @@
 import { createInterface } from 'node:readline';
-import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { profile, target, post, assets, matchingSkills } from './client.mjs';
+import { profile, readTarget, post, assets, matchingSkills } from './client.mjs';
 
 const string = { type: 'string', minLength: 1 };
 const definitions = [
@@ -44,15 +43,8 @@ async function invoke(name, args) {
       throw Error('Invalid ' + key);
   }
   const cfg = await profile(workspace);
-  const hex = createHash('sha256')
-    .update(JSON.stringify(['mcp', cfg.service, cfg.team, cfg.agent, cfg.task]))
-    .digest('hex');
-  const binding = target(
-    cfg,
-    [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-'),
-  );
-  const bound = await post(cfg, binding, 'binding/resolve');
-  if (name === 'status') return bound;
+  const binding = readTarget(cfg);
+  if (name === 'status') return post(cfg, binding, 'binding/check');
   if (name === 'skill_find') return matchingSkills(await assets(cfg, binding), args.query || '');
   if (name === 'kb_list')
     return (await assets(cfg, binding)).filter((x) => ['llm_wiki', 'code_graph'].includes(x.asset_type));

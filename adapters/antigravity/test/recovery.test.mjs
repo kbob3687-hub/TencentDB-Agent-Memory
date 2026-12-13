@@ -44,7 +44,7 @@ async function fixture(t) {
     requests.push({ action, data });
     const ok = (value) => response.end(JSON.stringify({ code: 0, data: value }));
     if (faults.before?.(action, data, response)) return;
-    if (action === 'binding/resolve') {
+    if (action === 'binding/resolve' || action === 'binding/check') {
       return ok({
         protocol_version: 1,
         capabilities: ['capture/append'],
@@ -112,7 +112,7 @@ async function fixture(t) {
     assert.equal(result.code, expected, result.err + JSON.stringify(result.value));
     return result.value;
   };
-  return { rows, requests, faults, state, env, id, log, other, hook, call };
+  return { rows, requests, faults, state, env, id, log, other, hook, call, child };
 }
 
 test('concurrent Stop and import share IDs, merge two host copies and isolate a partial Skill failure', async (t) => {
@@ -604,5 +604,20 @@ test('v1 upgrade keeps pending work and the warm turn cannot modify local state'
     assert.equal(version(), before);
   } finally {
     watch.close();
+  }
+});
+
+test('MCP checks status and queries assets without synthetic sessions or binding writes', async (t) => {
+  const { requests, child } = await fixture(t);
+  for (const name of ['status', 'kb_list', 'skill_find']) {
+    const { value } = await child('mcp.mjs', [], {
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} },
+    }).done;
+    assert.ok(!value.result.isError, value.result.content[0].text);
+  }
+  assert.deepEqual(requests.map((r) => r.action), ['binding/check', 'assets/query', 'assets/query']);
+  for (const { data } of requests) {
+    assert.equal(data.session_id, undefined);
+    assert.equal(data.agent_id, 'agent');
   }
 });

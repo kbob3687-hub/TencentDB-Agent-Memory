@@ -8,13 +8,14 @@ const binding = z.object({
   team_id: z.string().min(1), agent_id: z.string().min(1), user_id: z.string().min(1),
   task_id: z.string().min(1).optional(),
 });
+const probe = binding.partial({ session_id: true });
 const event = z.object({
   step: z.number().int().nonnegative(), fragment: z.number().int().nonnegative(),
   role: z.enum(["user", "assistant", "tool_pair"]),
   tool_name: z.string().min(1).max(128).optional(), result: z.string().max(8192).optional(), content: z.string().min(1).max(8192),
 });
 export type CaptureMessage = z.infer<typeof event>;
-type Operation = "bind" | "append" | "status" | "check";
+type Operation = "probe" | "bind" | "append" | "status" | "check";
 export const CAPTURE_LEASE_MS = 60_000;
 
 function digest(fields: unknown[]): string {
@@ -40,7 +41,7 @@ function readReceipt(raw: string, channel: unknown) {
 
 export async function nativeCapture(operation: Operation, body: unknown, userKey: string, instanceId: string, requestId: string,
   metadata: MetadataService, append: (message: CaptureMessage) => Promise<string | Record<string, unknown>>, now = Date.now) {
-  const parsed = binding.safeParse(body);
+  const parsed = (operation === "probe" ? probe : binding).safeParse(body);
   if (!parsed.success) return errorEnvelope(400, "INVALID_BINDING", requestId);
   const input = event.safeParse((body as { event?: unknown }).event);
   if (operation === "append" && !input.success) return errorEnvelope(400, "INVALID_CAPTURE_EVENT", requestId);
@@ -65,21 +66,25 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
   if (!await metadata.canCaptureNativeSession(user_id, team_id, agent_id, task_id)) {
     return errorEnvelope(403, "TARGET_NOT_WRITABLE", requestId);
   }
+  const describe = () => successEnvelope({
+    session_id, team_id, agent_id, task_id, protocol_version: 1,
+    capabilities: ["binding/check", "context", "capture/append", "assets/query", "skill/flush"],
+  }, requestId);
+  // Stateless checks and MCP reads still verify both the caller and target.
+  // A supplied session must match an existing binding, even for diagnostics.
+  if (operation === "probe" && session_id === undefined) return describe();
   const state = metadata.nativeState;
   const key = digest(["antigravity", instanceId, user_id, session_id]);
   const target = JSON.stringify([team_id, agent_id, task_id ?? null]);
   let existing = await state.readNativeState(key);
   if (existing === null) {
-    if (operation === "status" || operation === "check") return errorEnvelope(404, "BINDING_NOT_FOUND", requestId);
+    if (operation === "status" || operation === "check" || operation === "probe") return errorEnvelope(404, "BINDING_NOT_FOUND", requestId);
     existing = await state.insertNativeState(key, target) ? target : await state.readNativeState(key);
   }
   if (existing !== target) {
     return errorEnvelope(409, "BINDING_CONFLICT", requestId);
   }
-  if (operation === "bind" || operation === "check") return successEnvelope({
-    session_id, team_id, agent_id, task_id, protocol_version: 1,
-    capabilities: ["context", "capture/append", "assets/query", "skill/flush"],
-  }, requestId);
+  if (operation === "bind" || operation === "check" || operation === "probe") return describe();
   if (operation === "status") {
     const pos = event.pick({ step: true, fragment: true }).safeParse((body as { event?: unknown }).event);
     if (!pos.success) return errorEnvelope(400, "INVALID_EVENT_POSITION", requestId);

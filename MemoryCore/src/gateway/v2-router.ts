@@ -154,6 +154,7 @@ function collectV3Missing(
 
 /** /v3 强 isolation 覆盖的 L0–L3 子路径（去掉前缀后的 path）。 */
 const V3_ALLOWED_SUBPATHS = new Set<string>([
+  "/native/antigravity/binding/check",
   "/native/antigravity/binding/resolve",
   "/native/antigravity/capture/append",
   "/native/antigravity/capture/status",
@@ -444,6 +445,7 @@ const DATAPLANE_HANDLERS: Record<string, RouteHandler> = {
 };
 
 const routeTable: Record<string, RouteHandler> = {
+  "/v3/native/antigravity/binding/check": nativeHandler("probe"),
   "/v3/native/antigravity/binding/resolve": nativeHandler("bind"),
   "/v3/native/antigravity/capture/append": nativeHandler("append"),
   "/v3/native/antigravity/capture/status": nativeHandler("status"),
@@ -694,12 +696,16 @@ async function optionalNativeRead<T>(read: Promise<T>, timeoutMs: number): Promi
   }
 }
 
-function nativeHandler(operation: "bind" | "append" | "status" | "context" | "assets" | "flush"): RouteHandler {
+function nativeHandler(operation: "probe" | "bind" | "append" | "status" | "context" | "assets" | "flush"): RouteHandler {
   return async (body, auth, requestId, deps) => {
     const metadata = await deps.getMetadataService?.(auth.serviceId);
     if (!metadata) return errorEnvelope(503, "Metadata unavailable", requestId);
     const input = (body ?? {}) as Record<string, unknown>;
-    const outcome = await nativeCapture(operation === "context" || operation === "assets" || operation === "flush" ? "check" : operation,
+    // Only asset reads that do not address a conversation may omit a session.
+    const stateless = operation === "assets" && input.session_id === undefined && input.operation !== "conversation.query";
+    const access = stateless ? "probe" :
+      operation === "context" || operation === "assets" || operation === "flush" ? "check" : operation;
+    const outcome = await nativeCapture(access,
       body, deps.nativeUserKey ?? "", auth.serviceId, requestId, metadata, async (event) => {
       if (input.channel === "skill") {
         const id = [input.session_id, event.step, event.fragment].join(":");
@@ -752,7 +758,7 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
         if (asset.asset_type !== "chat_memory") return errorEnvelope(400, "EXPECTED_CHAT_MEMORY", requestId);
         const scope = await nativeMemorySource(metadata, input.agent_id as string, input.team_id as string, asset.asset_id, asset);
         if (!scope) return errorEnvelope(403, "ASSET_NOT_BOUND", requestId);
-        source = { ...deps, requestIsolation: { ...scope, sessionId: input.session_id as string } };
+        source = { ...deps, requestIsolation: { ...scope, sessionId: deps.requestIsolation!.sessionId } };
       }
       if (action === "memory.find") return handleAtomicSearch({ query: input.query, limit }, auth, requestId, source);
       if (action === "chat.find") return handleConversationSearch({ query: input.query, limit }, auth, requestId, source);
@@ -830,7 +836,7 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
         const scope = await nativeMemorySource(metadata!, agentId, teamId, assetId);
         if (!scope || scope.agentId === agentId || !remaining()) return null;
         // The caller's task scopes its own memory only, just as in explicit asset reads.
-        const source = { ...deps, requestIsolation: { ...scope, sessionId: input.session_id as string } };
+        const source = { ...deps, requestIsolation: { ...scope, sessionId: deps.requestIsolation!.sessionId } };
         const response = await readContext(source);
         if (response.code !== 0) return null;
         return { asset_id: assetId, agent_id: scope.agentId, ...(response.data as object) };
