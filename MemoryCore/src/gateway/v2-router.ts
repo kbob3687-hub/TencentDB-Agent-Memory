@@ -15,7 +15,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { nativeCapture, nativeMemorySource } from "./antigravity.js";
+import { nativeCapture, nativeMemorySource, nativeVisibleAsset } from "./antigravity.js";
 import { buildChatMemoryAssetId } from "../metadata/utils/chat-memory-asset.js";
 import type { QueryBudget } from "../core/tools/l1-candidate-recall.js";
 import type http from "node:http";
@@ -746,7 +746,7 @@ function nativeHandler(operation: "bind" | "append" | "status" | "context" | "as
       let source = deps;
       let asset;
       if (input.asset_id !== undefined) {
-        asset = typeof input.asset_id === "string" && await metadata.getVisibleFixedAsset(input.agent_id as string, input.asset_id);
+        asset = typeof input.asset_id === "string" && await nativeVisibleAsset(metadata, input.agent_id as string, input.asset_id);
         if (!asset) return errorEnvelope(403, "ASSET_NOT_BOUND", requestId);
         if (action === "asset.inspect") return successEnvelope({ asset_id: asset.asset_id, asset_type: asset.asset_type }, requestId);
         if (asset.asset_type !== "chat_memory") return errorEnvelope(400, "EXPECTED_CHAT_MEMORY", requestId);

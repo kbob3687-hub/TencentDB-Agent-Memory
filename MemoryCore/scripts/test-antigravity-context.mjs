@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { handleV2Route } from '../src/gateway/v2-router.ts';
-import { MetadataService } from '../src/metadata/service/metadata-service.ts';
+import { MetadataError, MetadataService } from '../src/metadata/service/metadata-service.ts';
 import { OpenAIEmbeddingService } from '../src/core/store/embedding.ts';
 
 function fixture() {
@@ -132,6 +132,38 @@ test('a missing or orphaned source fails closed, keeping the local context usabl
   const result = await read();
   assert.equal(result.data.shared, undefined);
   assert.equal(result.data.items[0].content, 'hit-self');
+});
+
+test('disappearing shared assets return a uniform denial at each lookup stage', async () => {
+  for (const [method, code] of [
+    ['resolveChatMemoryTargets', 'asset_not_found'],
+    ['resolveChatMemoryTargets', 'asset_type_mismatch'],
+    ['resolveChatMemoryTargets', 'agent_not_found'],
+    ['getAgentById', 'agent_not_found'],
+    ['getVisibleFixedAsset', 'asset_not_found'],
+  ]) {
+    const { read, metadata, asset, seen } = fixture();
+    metadata[method] = async () => { throw new MetadataError(code, 'private source detail'); };
+    const denied = await read({ asset_id: asset.asset_id, operation: 'memory.find' }, 'assets/query');
+    assert.equal(denied.status, 403, method + ':' + code);
+    assert.equal(denied.code, 403);
+    assert.equal(denied.message, 'ASSET_NOT_BOUND');
+    assert.doesNotMatch(JSON.stringify(denied), /private source detail/);
+    assert.equal(seen.length, 0);
+    const local = await read();
+    assert.equal(local.status, 200);
+    assert.equal(local.data.shared, undefined);
+    assert.equal(local.data.items[0].content, 'hit-self');
+    assert.deepEqual(seen.map((scope) => scope.agentId), ['self']);
+  }
+});
+
+test('an unexpected storage failure is not reported as a revoked binding', async () => {
+  const { read, metadata, asset } = fixture();
+  metadata.resolveChatMemoryTargets = async () => { throw Error('private storage failure'); };
+  const response = await read({ asset_id: asset.asset_id, operation: 'memory.find' }, 'assets/query');
+  assert.equal(response.status, 500);
+  assert.doesNotMatch(JSON.stringify(response), /private storage failure/);
 });
 
 test('large catalog discovers shared memory independently of Skills and rechecks current access', async () => {

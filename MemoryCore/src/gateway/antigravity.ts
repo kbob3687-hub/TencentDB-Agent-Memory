@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { MetadataService } from "../metadata/service/metadata-service.js";
+import { MetadataError, type MetadataService } from "../metadata/service/metadata-service.js";
 import { errorEnvelope, successEnvelope } from "./v2-router.js";
 
 const binding = z.object({
@@ -139,13 +139,30 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
   return successEnvelope({ receipt, event_id: eventId, channel, result, record_id, duplicate: false, replay: false }, requestId);
 }
 
+// An asset or its owner can disappear between any two metadata reads.
+// Keep unexpected storage errors visible to the gateway error handler.
+function missingNativeAsset(error: unknown): null {
+  if (error instanceof MetadataError &&
+      ["asset_not_found", "asset_type_mismatch", "agent_not_found"].includes(error.code)) return null;
+  throw error;
+}
+
+export async function nativeVisibleAsset(metadata: MetadataService, agentId: string, assetId: string) {
+  try {
+    const asset = await metadata.getVisibleFixedAsset(agentId, assetId);
+    return asset?.asset_id === assetId ? asset : null;
+  } catch (error) {
+    return missingNativeAsset(error);
+  }
+}
+
 // A binding grants access to an asset, never to an arbitrary client-supplied
 // source partition. Use the same checks for MCP and automatic recall.
 export async function nativeMemorySource(
   metadata: MetadataService, agentId: string, teamId: string, assetId: string,
   visible?: Awaited<ReturnType<MetadataService["getVisibleFixedAsset"]>>,
 ) {
-  const asset = visible ?? await metadata.getVisibleFixedAsset(agentId, assetId);
+  const asset = visible ?? await nativeVisibleAsset(metadata, agentId, assetId);
   if (!asset || asset.asset_type !== "chat_memory" || asset.team_id !== teamId) return null;
   try {
     const [target] = await metadata.resolveChatMemoryTargets([asset.asset_id]);
@@ -155,11 +172,6 @@ export async function nativeMemorySource(
         owner.owner_user_id !== asset.owner_user_id) return null;
     return { teamId, userId: owner.owner_user_id, agentId: owner.agent_id };
   } catch (error) {
-    // A source can disappear between visibility checking and resolution.
-    if (error instanceof Error && error.name === "MetadataError" &&
-        ["asset_not_found", "asset_type_mismatch", "agent_not_found"].includes((error as { code?: string }).code ?? "")) {
-      return null;
-    }
-    throw error;
+    return missingNativeAsset(error);
   }
 }
