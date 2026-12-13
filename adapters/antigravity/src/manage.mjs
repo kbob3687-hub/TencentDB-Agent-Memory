@@ -10,7 +10,15 @@ import { logs, archive } from './archive.mjs';
 import { checkSession, isolated, pending } from './state.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const bundle = ['src', 'plugin.json', 'hooks.json', 'mcp_config.json', 'README_CN.md', 'logo.svg'];
+const bundle = [
+  'src',
+  'plugin.json',
+  'hooks.json',
+  'mcp_config.json',
+  'README_CN.md',
+  'README.md',
+  'logo.svg',
+];
 async function exists(path) {
   try {
     await lstat(path);
