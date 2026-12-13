@@ -56,7 +56,7 @@ stdio MCP 的工具请求没有可靠的宿主会话 ID。每个 MCP 服务绑�
 
 **三种宿主路径。** 在 `~/.gemini/` 下，App、CLI、独立 IDE 分别使用 `antigravity/`、`antigravity-cli/`、`antigravity-ide/`。归档只接受绝对路径，解析真实路径后按 `brain/<conversationId>/.system_generated/logs/`、原会话 UUID 和文件名校验。自动发现、显式导入及同步均支持三个根目录，优先 `transcript_full.jsonl`，其次 `transcript.jsonl`。同会话跨根目录仍以同一套事件 ID 去重。[Google Hooks](https://antigravity.google/docs/hooks/) · [路径和进度实现](../../adapters/antigravity/src/archive.mjs)
 
-**隔离未知输入。** 仅提取 `USER_EXPLICIT`、`DONE` 的 `USER_REQUEST` 标签内正文，兼容单行与多行，忽略标签外元数据。完整行无法解析、边界有歧义或步骤非法时，按来源文件、通道、字节位置记录固定原因。`status` 和 `doctor` 的 `isolated` 单独列出这些记录。它们不计入已成功提交的消息，后续合法记录可以继续提交。修复后运行 `sync --session UUID --extract both` 全量复核。未确认的写入仍会阻止相应通道前移。系统消息、思考内容、工具输出及带工具调用的规划文本不进入 Chat。仅启用 Skill 时才向其提交配对的文件读取内容。[日志解析器](../../adapters/antigravity/src/transcript.mjs)
+**隔离未知输入。** 仅提取 `USER_EXPLICIT`、`DONE` 的 `USER_REQUEST` 标签内正文，兼容单行与多行，忽略标签外元数据。完整行无法解析、边界有歧义或步骤非法时，按来源文件、通道、字节位置记录固定原因。`status` 和 `doctor` 的 `isolated` 单独列出这些记录。它们不计入已成功提交的消息，后续合法记录可以继续提交。修复后运行 `sync --session UUID --extract both` 全量复核。未确认的写入仍会阻止相应通道前移。系统消息、思考内容、工具输出及带工具调用的规划文本不进入 Chat。启用 Skill 采集或显式导入 Skill 时，提交 `read_file`、`run_command`、`edit_file`、`write_file`、`grep_search` 的配对参数和结果。[日志解析器](../../adapters/antigravity/src/transcript.mjs)
 
 ## 5. 服务接口和四类资产
 
@@ -98,9 +98,9 @@ MCP 对外工具拟用短名 `status`、`mem_find`、`chat_find`、`scene_read`�
 
 **接受的重复窗口。** L0 写入与去重表提交是两次持久化。如果 L0 已写入，Core 在标记 `committed` 前崩溃，TTL 到期后重试可能多写一条 L0。旧写入执行时间超过 TTL、与新尝试重叠时也有同类风险。设计接受这类重复，由后续提炼消化。若只是成功响应在网络中丢失，而表中已是 `committed`，则直接返回原 ID。验收时分别模拟这两种故障。
 
-**确认粒度。** 消息按 4096 个 Unicode 码点切片，单片不超过 8192 个 UTF-16 码元。Chat 和 Skill 以通道、会话、步骤及分片序号逐事件确认。一次 `read_file` 配对在 Skill 内为一个事件，下游拆成共享 `tool_call_id` 的调用与结果。提炼素材接收与 Skill 生成分别报告。
+**确认粒度。** 消息按 4096 个 Unicode 码点切片，单片不超过 8192 个 UTF-16 码元。Chat 和 Skill 以通道、会话、步骤及分片序号逐事件确认。一次工具配对在 Skill 内为一个事件，下游拆成共享 `tool_call_id` 的调用与结果。提炼素材接收与 Skill 生成分别报告。
 
-**工具关联。** 调用有唯一 ID 时按 ID 关联结果，允许乱序完成及中间的系统、审批步骤。分片号使用调用的原始位置。无 ID 的旧日志只接受全部为 `read_file` 且步骤连续的已知格式，允许可确认的系统和审批记录占位。混合 ID、重复 ID、未知结果或不可靠的顺序均不猜测配对。没有正文的结果不补造。其他工具采集和混合规划文本仍保留在本期范围之外。
+**工具关联。** 调用有唯一 ID 时按 ID 关联结果，允许乱序完成及中间的系统、审批步骤。分片号使用调用的原始位置。无 ID 的旧日志要求整批工具均在上述范围内且步骤连续，允许可确认的系统和审批记录占位。无 ID 且同批包含不同工具时，结果还须带匹配的工具名。混合 ID、重复 ID、未知结果或不可靠的顺序均不猜测配对。没有正文的结果不补造。未列出的工具和混合规划文本不采集。已完成的旧会话如需补采，可运行 `sync --session UUID --extract skill` 复核原日志。
 
 **客户端进度。** 用户私有 SQLite 保存 `confirmed` 去重索引、`pending` 重试位置、`offsets` 文件进度和 `isolated` 诊断。Stop 按绑定、文件和通道校验文件身份、长度、修改时间及已读前缀首尾最多各 4 KiB 的 SHA-256 摘要。校验失败从头核对已确认事件。抽样不能发现所有中段改写，显式 `sync` 和 `import` 会全量重扫。状态库不保存提示词、原始结果或密钥。
 

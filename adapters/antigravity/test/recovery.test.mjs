@@ -428,6 +428,27 @@ test('Stop seeks past 24 MiB, keeps separate channel cursors and resets on rewri
   assert.equal(rows.size, 14);
 });
 
+test('Stop and import share coding tool IDs and never send tool output to Chat', async (t) => {
+  const { log, hook, requests, call } = await fixture(t);
+  const names = ['run_command', 'edit_file', 'write_file', 'grep_search'];
+  const rows = [
+    { type: 'PLANNER_RESPONSE', tool_calls: names.map((name) => ({ name, args: name })) },
+    ...names.map((name) => ({ type: 'GENERIC', tool_name: name, content: 'output-' + name })),
+  ];
+  await writeFile(log, rows.map((row, step_index) =>
+    JSON.stringify({ step_index, source: 'MODEL', status: 'DONE', ...row }) + '\n',
+  ).join(''));
+  const sent = () => requests.filter((r) => r.action === 'capture/append').map((r) => r.data);
+  await hook().done;
+  assert.deepEqual(sent(), []);
+  await hook({}, { TDAI_AGY_CAPTURE_SKILL: 'true' }).done;
+  assert.deepEqual(sent().map(({ channel, event }) => [channel, event.fragment, event.tool_name, event.result]),
+    names.map((name, i) => ['skill', i, name, 'output-' + name]));
+  const replay = await call(['import', '--all', '--extract', 'both']);
+  assert.equal(replay.summary.skipped, names.length);
+  assert.equal(sent().length, names.length);
+});
+
 test('unresolved tool batch is reread after append and a failed channel does not skip its event', async (t) => {
   const { log, hook, rows, faults, requests } = await fixture(t);
   const both = () => hook({}, { TDAI_AGY_CAPTURE_SKILL: 'true' }).done;

@@ -21,7 +21,7 @@ Omit `--workspace "PROJECT"` throughout for user-wide installation. Uninstall wo
 
 ## Check permissions and memory
 
-Restart the host. By default Hooks retrieve context with the current question and archive user messages and visible replies. For manual queries only, add `--no-recall --no-capture` at setup. Separate `--skill` capture may send file-read arguments and results. Review the files before enabling it.
+Restart the host. By default Hooks retrieve context with the current question and archive user messages and visible replies. For manual queries only, add `--no-recall --no-capture` at setup. Optional `--skill` capture sends paired arguments and results for file reads, writes, edits, searches, and command execution. Review this data before enabling it. Commands and output may contain sensitive information.
 
 In session A, give the project a distinctive convention. Check the raw message with `chat_find`. After Core extraction, ask about the convention in a new session B under the same target. Verify with `mem_find`. If you see only raw messages, check worker progress, thresholds and model availability. Start a new session when switching targets or users.
 

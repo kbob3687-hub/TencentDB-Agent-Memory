@@ -134,3 +134,41 @@ test('pair results by call ID across system and approval steps, never by mixed o
   ])
     assert.deepEqual(await parse(rows), []);
 });
+
+test('Skill keeps coding tool pairs by ID and excludes unlisted tools and mismatched results', async (t) => {
+  const { captureEvents } = await import('../src/transcript.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'agy-code-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'tools.jsonl');
+  const model = { status: 'DONE', source: 'MODEL' };
+  const names = ['run_command', 'unknown_tool', 'edit_file', 'write_file', 'grep_search', 'read_file'];
+  const calls = names.map((name, i) => ({ name, id: 'id-' + i, args: { i } }));
+  const request = { ...model, type: 'PLANNER_RESPONSE', step_index: 0, tool_calls: calls };
+  const results = calls.map(({ id, name }, i) => ({
+    ...model, type: 'GENERIC', step_index: calls.length - i, tool_call_id: id, tool_name: name,
+    content: 'output-' + i,
+  })).reverse();
+  async function parse(rows) {
+    await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    return Array.fromAsync(captureEvents(path));
+  }
+  const events = await parse([request, ...results]);
+  assert.deepEqual(events, [0, 2, 3, 4, 5].map((i) => ({
+    role: 'tool_pair', tool_name: names[i], step: 0, fragment: i,
+    content: JSON.stringify({ i }), result: 'output-' + i,
+  })));
+  assert.deepEqual(await Array.fromAsync(transcriptMessages(path)), []);
+  assert.deepEqual(await parse([request, { ...results[0], tool_name: 'edit_file' }, ...results.slice(1)]), []);
+  const mixed = { ...request, tool_calls: [{ name: 'run_command' }, { name: 'edit_file' }] };
+  const unnamed = [1, 2].map((step_index) => ({ ...model, type: 'GENERIC', step_index, content: 'done' }));
+  assert.deepEqual(await parse([mixed, ...unnamed]), []);
+  assert.deepEqual(await parse([{ ...request, tool_calls: [{ name: 'write_file' }] },
+    { ...model, type: 'GENERIC', step_index: 1 }]), []);
+  for (const name of names) {
+    const events = await parse([
+      { ...request, tool_calls: [{ name, args: name }] },
+      { ...model, type: 'GENERIC', step_index: 1, content: 'done' },
+    ]);
+    assert.deepEqual(events.map((e) => e.tool_name), name === 'unknown_tool' ? [] : [name]);
+  }
+});

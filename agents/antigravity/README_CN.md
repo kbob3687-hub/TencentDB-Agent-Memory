@@ -21,7 +21,7 @@ node src/manage.mjs status --workspace "PROJECT"
 
 ## 验证读写和权限
 
-- 重启宿主。默认按问题召回记忆，Stop 归档用户输入和可见助手回复。给 setup 加 `--no-recall`、`--no-capture` 可分别关闭。只读查询同时使用这两个开关。Skill 采集另需 `--skill`，其中含被允许的文件读取参数和结果，开启前请先检查项目数据范围。
+- 重启宿主。默认按问题召回记忆，Stop 归档用户输入和可见助手回复。给 setup 加 `--no-recall`、`--no-capture` 可分别关闭。只读查询同时使用这两个开关。Skill 采集另需 `--skill`，会上传文件读写、编辑、搜索和命令执行的参数及配对结果。这些内容可能包含敏感信息，开启前请检查项目数据范围。
 - 在会话 A 输入一条独特约定，例如「项目晨星的主题色统一使用冰川蓝」。使用 `chat_find` 搜索原文。待服务端提炼完成后，在同一绑定的新会话 B 里询问「晨星的主题色是什么」，用 `mem_find` 复核。若只有原文，查提炼阈值、队列和模型服务。恢复同一会话时沿用原绑定，切换账号或目标要新建会话。
 - `mem` 服务有 9 个只读工具。`status` 查看权限和能力，`scene_read` 读取场景，`skill_find`、`skill_read` 获取 Skill 和授权附件。先用 `kb_list` 和 `kb_tools` 查配装资产及工具，再传 `asset_id`、`tool`、`params` 给 `kb_read`。例如 Wiki 的 `read_page` 可传 `{"refs":["guide.md"]}`，CodeGraph 的 `callers` 可传 `{"symbol":"chooseColor"}`。借入资产的读权限不包含源 Agent 的写权限，撤权后原引用失效。
 

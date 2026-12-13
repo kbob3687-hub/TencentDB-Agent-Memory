@@ -90,6 +90,10 @@ function message(row) {
 const validStep = (row) => Number.isSafeInteger(row.step_index) && row.step_index >= 0;
 const callId = (row) => row.tool_call_id ?? row.toolCallId ?? row.call_id ?? row.callId;
 
+// Only these coding tools may contribute arguments and output to Skill.
+// Unknown calls still occupy their original positions in an identified batch.
+const skillTools = new Set(['read_file', 'run_command', 'edit_file', 'write_file', 'grep_search']);
+
 function startBatch(row, start) {
   const calls = row.tool_calls;
   if (
@@ -101,7 +105,7 @@ function startBatch(row, start) {
     !calls.length ||
     calls.length > 128 ||
     !calls.every((c) => typeof c?.name === 'string') ||
-    !calls.some((c) => c.name === 'read_file')
+    !calls.some((c) => skillTools.has(c.name))
   )
     return;
   const ids = calls.map((c) => callId(c) ?? c.id);
@@ -109,7 +113,7 @@ function startBatch(row, start) {
   const identified = ids.some((id) => id !== undefined);
   if (identified && (new Set(ids).size !== calls.length || ids.some((id) => typeof id !== 'string' || !id)))
     return { issue: 'ambiguous tool call ids' };
-  if (!identified && calls.some((call) => call.name !== 'read_file'))
+  if (!identified && calls.some((call) => !skillTools.has(call.name)))
     return { issue: 'ambiguous tool results' };
   return {
     step: row.step_index,
@@ -117,6 +121,7 @@ function startBatch(row, start) {
     start,
     calls,
     ids: identified ? ids : null,
+    requireName: !identified && calls.some((call) => call.name !== calls[0].name),
     results: new Map(),
   };
 }
@@ -137,7 +142,7 @@ function pair(batch, row) {
     i < 0 ||
     batch.results.has(i) ||
     (!batch.ids && (id !== undefined || row.step_index !== batch.nextStep)) ||
-    (row.tool_name && row.tool_name !== batch.calls[i].name)
+    ((batch.requireName || row.tool_name !== undefined) && row.tool_name !== batch.calls[i].name)
   )
     return false;
   batch.nextStep = row.step_index + 1;
@@ -150,7 +155,7 @@ function pairedEvents(batch) {
   for (const [fragment, call] of batch.calls.entries()) {
     const result = batch.results.get(fragment);
     // A redacted Stop snapshot may have no result body. Do not fabricate it.
-    if (call.name !== 'read_file' || typeof result !== 'string') continue;
+    if (!skillTools.has(call.name) || typeof result !== 'string') continue;
     events.push({
       step: batch.step,
       fragment,
