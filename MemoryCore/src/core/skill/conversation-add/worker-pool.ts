@@ -89,7 +89,7 @@ export class SkillWorkerPool {
   private closed = false;
   private started = false;
   private loopPromises: Promise<void>[] = [];
-  private readonly cooldowns = new Map<string, { until: number; reported: boolean }>();
+  private readonly cooldowns = new Map<string, { until: number; reported: boolean; contended: boolean }>();
   private selfHealTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(opts: SkillWorkerPoolOptions) {
@@ -317,16 +317,24 @@ export class SkillWorkerPool {
       if (this.cooldowns.size > 100) {
         for (const [k, v] of this.cooldowns) if (v.until <= t) this.cooldowns.delete(k);
       }
-      const attempt = { until: t + suppressTtl, reported: false };
+      const attempt = { until: t + suppressTtl, reported: false, contended: false };
       this.cooldowns.set(key, attempt);
       try {
-        const result = await this.consumeAgent(agent, workerId);
-        if (result.lockContended) attempt.until = now() + suppressTtl;
-        else if (this.cooldowns.get(key) === attempt) this.cooldowns.delete(key);
+        const result = await this.consumeAgent(agent, workerId, () => { attempt.contended = true; });
+        if (result.lockContended) {
+          // An owner that already finished may have removed this attempt during sleep.
+          attempt.until = now() + suppressTtl;
+        } else {
+          // Only clear a newer attempt if it actually lost the lock. Never erase
+          // a newer resolver failure or an independent active owner's guard.
+          const current = this.cooldowns.get(key);
+          if (current === attempt || current?.contended) this.cooldowns.delete(key);
+        }
       } catch (err) {
         this.logger.error(
           `【P2】[skill-worker-pool] ${workerId} consumeAgent error: ${(err as Error).message}`,
         );
+        attempt.contended = false;
         attempt.until = now() + suppressTtl;
       }
     }
@@ -342,6 +350,7 @@ export class SkillWorkerPool {
   private async consumeAgent(
     agent: AgentTuple,
     workerId: string,
+    onLockContention: () => void,
   ): Promise<{ lockContended?: boolean }> {
     const instanceId = agent.instance_id;
     const [buffer, extractor, sink] = await Promise.all([
@@ -362,6 +371,7 @@ export class SkillWorkerPool {
       extractLockRenewIntervalMs: this.opts.extractLockRenewIntervalMs,
       tasksMutexLockTtlMs: this.opts.tasksMutexLockTtlMs,
       tasksMutexWaitDeadlineMs: this.opts.tasksMutexWaitDeadlineMs,
+      onLockContention,
       lockContentionSleepMs: this.opts.lockContentionSleepMs,
       lockContentionSleepJitterMs: this.opts.lockContentionSleepJitterMs,
       tasksPerRound: this.opts.tasksPerRound,

@@ -53,3 +53,45 @@ try {
 } finally {
   await pool.stop();
 }
+
+// Hold the first extraction beyond one suppression window. A second worker
+// may contend on the real local lock. Its backoff must not delay new work.
+for (const sleepMs of [1, 180]) {
+  const queue = new LocalSkillAgentTaskQueue();
+  const release = Promise.withResolvers();
+  let clock = 0, reads = 0, contentions = 0;
+  const lock = queue.acquireExtractLock.bind(queue);
+  queue.acquireExtractLock = async (...args) => {
+    const handle = await lock(...args);
+    if (!handle) contentions++;
+    return handle;
+  };
+  const workers = new SkillWorkerPool({
+    queue, concurrency: 2, brpopBlockMs: 10, suppressAgentTtlMs: 200,
+    lockContentionSleepMs: sleepMs, lockContentionSleepJitterMs: 0,
+    now: () => clock, logger: { info() {}, warn() {}, error() { errors++; } },
+    resolveBuffer: async () => ({ readTasks: async () => {
+      if (++reads === 1) await release.promise;
+      return { tasks: [] };
+    } }),
+    resolveSink: async () => ({}), resolveExtractor: async () => ({}),
+  });
+  await queue.enqueueAgent(agent);
+  workers.start();
+  try {
+    await until(() => reads === 1);
+    clock = 201;
+    await until(() => contentions === 1);
+    await delay(25);
+    release.resolve();
+    await until(async () => (await queue.scanAgentSet()).length === 0);
+    await queue.enqueueAgent(agent);
+    await until(() => reads === 2);
+    assert.equal(contentions, 1);
+    assert.equal(errors, 1);
+    console.log('PASS fresh work starts immediately after a slow successful extraction');
+  } finally {
+    release.resolve();
+    await workers.stop();
+  }
+}
