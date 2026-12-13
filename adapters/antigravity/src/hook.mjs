@@ -1,5 +1,5 @@
 import { profile, post, assets, matchingSkills, target } from './client.mjs';
-import { archive } from './archive.mjs';
+import { checkSession } from './state.mjs';
 
 function inject(parts) {
   const data = parts.filter(Boolean).join('\n').trim();
@@ -13,10 +13,10 @@ function inject(parts) {
   };
 }
 async function run(input) {
-  const cfg = await profile(input.workspacePaths?.[0]);
+  const cfg = await profile(input.workspacePaths?.[0], { local: input.hookEventName === 'Stop' });
   const binding = target(cfg, input.conversationId);
   if (input.hookEventName === 'SessionStart') {
-    await post(cfg, binding, 'binding/resolve');
+    await checkSession(cfg, binding, { resume: false });
     if (!cfg.recall) return;
     const [context, catalog] = await Promise.allSettled([
       post(cfg, binding, 'context', { phase: 'startup' }),
@@ -44,6 +44,7 @@ async function run(input) {
   }
   if (input.hookEventName === 'PreInvocation') {
     if (!cfg.recall || input.invocationNum !== 0 || !input.lastUserInput?.trim()) return;
+    await checkSession(cfg, binding, { resume: true });
     const query = input.lastUserInput.slice(0, 2048);
     const [mem, catalog] = await Promise.allSettled([
       post(cfg, binding, 'context', { phase: 'turn', query }),
@@ -58,8 +59,13 @@ async function run(input) {
     return inject(parts);
   }
   if (input.hookEventName === 'Stop' && (cfg.capture || cfg.skill)) {
+    cfg.signal = AbortSignal.timeout(Math.max(1, Math.floor(15000 - performance.now())));
+    const { archive } = await import('./archive.mjs');
     const mode = cfg.capture ? (cfg.skill ? 'both' : 'memory') : 'skill';
-    await archive(cfg, input.conversationId, input.transcriptPath, mode);
+    const { errors } = await archive(cfg, input.conversationId, input.transcriptPath, mode, {
+      background: input.fullyIdle === false || input.continuationActive === true,
+    });
+    for (const error of errors) process.stderr.write('[tdam] ' + JSON.stringify(error) + '\n');
   }
 }
 let result = {};
@@ -68,6 +74,7 @@ try {
   for await (const bytes of process.stdin.setEncoding('utf8')) input += bytes;
   result = (await run(JSON.parse(input))) ?? {};
 } catch (error) {
-  process.stderr.write('[tdam] ' + error.message + '\n');
+  const message = error instanceof SyntaxError ? 'Invalid JSON' : error.code || error.message;
+  process.stderr.write('[tdam] ' + message + '\n');
 }
 process.stdout.write(JSON.stringify(result));

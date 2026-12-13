@@ -7,6 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile, lstat, realpath } 
 import { spawnSync } from 'node:child_process';
 import { profile, profilePath, post, target, uuid } from './client.mjs';
 import { logs, archive } from './archive.mjs';
+import { checkSession, isolated, pending } from './state.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = ['src', 'plugin.json', 'hooks.json', 'mcp_config.json', 'README_CN.md', 'logo.svg'];
@@ -26,8 +27,9 @@ async function install(command, dest, workspace) {
   if (present && ((await lstat(dest)).isSymbolicLink() || !(await exists(join(dest, '.tdam-install')))))
     throw Error('Unmanaged plugin directory');
   if (command === 'uninstall') {
+    const unsynced = pending();
     await rm(dest, { recursive: true });
-    return { removed: dest };
+    return { removed: dest, pending: unsynced };
   }
   if (workspace && (await exists(join(homedir(), '.gemini', 'config', 'plugins', 'tdam'))))
     throw Error('A user installation is already active');
@@ -121,15 +123,35 @@ export async function manage(argv) {
     const mode = v.extract || 'memory';
     if (!['memory', 'skill', 'both'].includes(mode)) throw Error('Invalid --extract');
     const files = await logs(wanted);
-    if (wanted?.some((id) => !files.some((f) => f.id === id)))
-      throw Error('Requested session log not found');
     const cfg = dry ? null : await profile(workspace);
-    const results = [];
-    for (const { id, path } of files)
-      results.push({ id, ...(await archive(cfg, id, path, mode, { dry, retry: true })) });
-    return { dry_run: dry, sessions: results };
+    const sessions = [];
+    const errors = [];
+    const groups = Map.groupBy(files, (file) => file.id);
+    for (const id of new Set(wanted || groups.keys())) {
+      const group = groups.get(id);
+      if (!group) {
+        errors.push({ id, message: 'Requested session log not found' });
+        continue;
+      }
+      try {
+        const paths = group.map((file) => file.path);
+        const result = await archive(cfg, id, paths, mode, { dry, retry: true });
+        sessions.push({ id, ...result.counts });
+        errors.push(...result.errors);
+      } catch (err) {
+        errors.push({ id, message: err.code || err.message });
+      }
+    }
+    const summary = { scanned: 0, confirmed: 0, skipped: 0, pending: 0, errors: errors.length };
+    for (const row of sessions) {
+      summary.scanned += row.chat + row.skill;
+      summary.confirmed += row.confirmed;
+      summary.skipped += row.skipped;
+    }
+    if (!dry) summary.pending = summary.scanned - summary.confirmed - summary.skipped;
+    return { dry_run: dry, sessions, summary, errors };
   }
-  const cfg = await profile(workspace);
+  const cfg = await profile(workspace, { local: command === 'status' || command === 'doctor' });
   if (command === 'status')
     return {
       installed: await exists(dest),
@@ -139,26 +161,39 @@ export async function manage(argv) {
       recall: cfg.recall,
       capture: cfg.capture,
       skill: cfg.skill,
+      pending: pending(v.session),
+      isolated: isolated(v.session),
     };
   if (command === 'doctor') {
     const validation = spawnSync('agy', ['plugin', 'validate', dest, '--strict'], {
       encoding: 'utf8',
       windowsHide: true,
     });
-    if (validation.status !== 0) throw Error('Installed plugin validation failed');
-    const binding = await post(cfg, target(cfg, v.session || randomUUID()), 'binding/resolve');
-    return {
-      version: JSON.parse(await readFile(join(dest, 'plugin.json'))).version,
-      protocol: binding.protocol_version,
-      capabilities: binding.capabilities,
-    };
+    const report = { pending: pending(v.session), isolated: isolated(v.session) };
+    try {
+      if (validation.status !== 0) throw Error('Installed plugin validation failed');
+      report.version = JSON.parse(await readFile(join(dest, 'plugin.json'))).version;
+      if (!cfg.key) throw Error('Missing TDAI_USER_KEY');
+      const ref = target(cfg, v.session || randomUUID());
+      const binding = v.session ? await checkSession(cfg, ref) : await post(cfg, ref, 'binding/resolve');
+      return { ...report, protocol: binding.protocol_version, capabilities: binding.capabilities };
+    } catch (err) {
+      return { ...report, errors: [{ message: err.code || err.message, trace_id: err.trace_id }] };
+    }
   }
-  if (command === 'flush') return post(cfg, target(cfg, v.session), 'skill/flush');
+  if (command === 'flush') {
+    const ref = target(cfg, v.session);
+    await checkSession(cfg, ref);
+    return post(cfg, ref, 'skill/flush');
+  }
   throw Error('Expected install, upgrade, uninstall, setup, status, doctor, import, sync or flush');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   manage(process.argv.slice(2))
-    .then((result) => console.log(JSON.stringify(result)))
+    .then((result) => {
+      if (result.errors?.length) process.exitCode = 1;
+      console.log(JSON.stringify(result));
+    })
     .catch((e) => {
       console.error(e.message);
       process.exitCode = 1;

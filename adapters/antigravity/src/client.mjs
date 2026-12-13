@@ -11,7 +11,7 @@ export function profilePath(workspace) {
   const key = workspace ? createHash('sha256').update(resolve(workspace)).digest('hex') : 'default';
   return join(stateDir, 'profiles', key + '.json');
 }
-export async function profile(workspace) {
+export async function profile(workspace, { local = false } = {}) {
   let saved = {};
   for (const file of new Set([profilePath(workspace), profilePath()])) {
     try {
@@ -33,7 +33,7 @@ export async function profile(workspace) {
     capture: saved.capture ?? true,
     skill: env.TDAI_AGY_CAPTURE_SKILL === 'true' || saved.skill === true,
   };
-  if (!cfg.panel || !cfg.key || !cfg.service || !cfg.team || !cfg.agent)
+  if (!cfg.panel || (!local && !cfg.key) || !cfg.service || !cfg.team || !cfg.agent)
     throw Error('Missing Panel profile or TDAI_USER_KEY');
   const url = new URL(cfg.panel);
   if (
@@ -54,31 +54,76 @@ export function target(cfg, id) {
   if (!uuid.test(id)) throw Error('Invalid conversation ID');
   return { session_id: 'agy-' + id, team_id: cfg.team, agent_id: cfg.agent, task_id: cfg.task };
 }
+const upgrade = 'Upgrade Core and Panel to Antigravity protocol 1 with capture/append';
+function failure(message, permanent = true, envelope) {
+  const err = Error(message);
+  err.permanent = permanent;
+  const trace = envelope?.trace_id || envelope?.request_id;
+  if (typeof trace === 'string' && /^[\w-]{1,80}$/.test(trace)) err.trace_id = trace;
+  return err;
+}
 export async function post(cfg, binding, action, fields = {}, retry = false) {
   for (let attempt = 0; ; attempt++) {
     let wait = 500 * (attempt + 1);
     try {
+      const timeout = AbortSignal.timeout(
+        action === 'skill/flush'
+          ? 30000
+          : retry
+            ? 15000
+            : action === 'assets/query'
+              ? 12000
+              : action === 'context'
+                ? 7000
+                : 4500,
+      );
       const response = await fetch(cfg.panel + '/api/v1/native/antigravity/' + action, {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(
-          action === 'skill/flush' ? 30000 : retry ? 15000 : action === 'assets/query' ? 12000 : 4500,
-        ),
+        signal: cfg.signal ? AbortSignal.any([cfg.signal, timeout]) : timeout,
         headers: {
           'content-type': 'application/json',
           'x-tdai-user-key': cfg.key,
           'x-tdai-service-id': cfg.service,
         },
-        body: JSON.stringify({ ...fields, ...binding }),
+        body: JSON.stringify({ ...fields, ...binding, user_id: cfg.userId }),
       });
-      const envelope = await response.json();
-      if (response.ok && envelope.code === 0) return envelope.data;
-      const err = Error(action + ' ' + envelope.code + ' ' + envelope.message);
-      err.permanent = !(envelope.data?.retryable || response.status >= 500);
-      wait = Math.min(61000, Math.max(wait, Number(envelope.data?.retry_after_ms) || 0));
+      const resolve = action === 'binding/resolve';
+      // A pre-native Panel may return its HTML application or a plain 404.
+      const envelope = await response.json().catch((err) => {
+        if (err.name !== 'SyntaxError') throw err;
+        return null;
+      });
+      const code = Number(envelope?.code) || response.status;
+      if (resolve && ([404, 405, 426].includes(code) || (!envelope && response.ok)))
+        throw failure(upgrade, true, envelope);
+      if (response.ok && envelope?.code === 0) {
+        const data = envelope.data;
+        if (
+          resolve &&
+          (data?.protocol_version !== 1 ||
+            !Array.isArray(data.capabilities) ||
+            !data.capabilities.includes('capture/append'))
+        )
+          throw failure(upgrade, true, envelope);
+        return data;
+      }
+      // Never reflect server-provided prose, HTML, credentials or request bodies in diagnostics.
+      const reason =
+        /^[A-Z][A-Z_]{1,63}$/.test(envelope?.message) && !envelope.message.includes(cfg.key)
+          ? ' ' + envelope.message
+          : '';
+      const permanent = !(envelope?.data?.retryable || code >= 500);
+      const err = failure(action + ' ' + code + reason, permanent, envelope);
+      wait = Math.min(61000, Math.max(wait, Number(envelope?.data?.retry_after_ms) || 0));
       throw err;
     } catch (err) {
-      if (!retry || err.permanent || attempt >= 3) throw err;
+      if (!retry || err.permanent || cfg.signal?.aborted || attempt >= 3) {
+        // Node may include the original header value in errors for malformed credentials.
+        if (err.name === 'TimeoutError') throw Error('Panel request timed out');
+        if (err instanceof TypeError) throw Error('Panel request failed');
+        throw err;
+      }
       await sleep(wait);
     }
   }

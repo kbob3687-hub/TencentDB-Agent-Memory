@@ -1,0 +1,171 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { post, stateDir } from './client.mjs';
+
+const file = join(stateDir, 'confirmed.sqlite');
+export function digest(...values) {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
+// Additive migration. The previous release can still read its confirmed keys after rollback.
+export function openState() {
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA busy_timeout=500');
+    const { user_version } = db.prepare('PRAGMA user_version').get();
+    if (user_version > 1) throw Error('Local state needs a newer plugin');
+    if (!user_version)
+      db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS confirmed (key TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS bindings (
+          session TEXT PRIMARY KEY, target TEXT NOT NULL, actor TEXT
+        );
+        CREATE TABLE IF NOT EXISTS pending (
+          session TEXT, channel TEXT, attempt TEXT NOT NULL,
+          step INTEGER, fragment INTEGER, trace_id TEXT, PRIMARY KEY (session, channel)
+        );
+        PRAGMA user_version=1;
+        COMMIT;
+      `);
+    // This is a caller assertion for reads, never an authorization cache.
+    // The Panel checks the key and expected user on each context/assets call.
+    db.exec(`CREATE TABLE IF NOT EXISTS session_callers (
+      session TEXT PRIMARY KEY, user_id TEXT NOT NULL, proof TEXT NOT NULL
+    )`);
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS offsets (source TEXT PRIMARY KEY, identity TEXT NOT NULL, ' +
+        'offset INTEGER NOT NULL, witness TEXT NOT NULL, size INTEGER NOT NULL, modified REAL NOT NULL);' +
+        'CREATE TABLE IF NOT EXISTS isolated (source TEXT, session TEXT, channel TEXT, offset INTEGER, ' +
+        'step INTEGER, message TEXT, PRIMARY KEY (source, offset))',
+    );
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function pending(session) {
+  if (!existsSync(file)) return [];
+  const db = openState();
+  try {
+    return db
+      .prepare(
+        `SELECT session, channel, step, fragment, trace_id FROM pending
+      WHERE ? IS NULL OR session=? ORDER BY session, channel`,
+      )
+      .all(session ?? null, session ?? null);
+  } finally {
+    db.close();
+  }
+}
+
+// Mark a channel *before* any I/O to the server. A hard exit leaves a replayable
+// pointer. An older concurrent Stop cannot clear a newer attempt's marker.
+export function track(db, id, channel) {
+  const attempt = randomUUID();
+  db.prepare(
+    `INSERT INTO pending(session,channel,attempt) VALUES (?,?,?)
+    ON CONFLICT(session,channel) DO UPDATE SET attempt=excluded.attempt`,
+  ).run(id, channel, attempt);
+  const update = db.prepare('UPDATE pending SET step=?,fragment=?,trace_id=? WHERE attempt=?');
+  return {
+    attempt,
+    position(event, err) {
+      update.run(event?.step ?? null, event?.fragment ?? null, err?.trace_id ?? null, attempt);
+    },
+    complete() {
+      db.prepare('DELETE FROM pending WHERE attempt=?').run(attempt);
+    },
+  };
+}
+
+function pinTarget(db, cfg, binding, reserve) {
+  const target = digest(cfg.panel, cfg.service, binding);
+  const session = binding.session_id;
+  if (reserve) db.prepare('INSERT OR IGNORE INTO bindings(session,target) VALUES (?,?)').run(session, target);
+  const pinned = db.prepare('SELECT target FROM bindings WHERE session=?').get(session);
+  if (pinned && pinned.target !== target) throw Error('BINDING_CONFLICT: restore the original profile');
+}
+
+export function startCapture(db, cfg, binding, id, channels) {
+  // Keep the original destination even if the server is currently offline.
+  pinTarget(db, cfg, binding, true);
+  return channels.map((channel) => track(db, id, channel));
+}
+
+// The authenticated actor survives key rotation. Older v1 Panels lacking
+// user_id can only prove continuity while the same credential is in use.
+export async function authorize(db, cfg, binding, retry = false) {
+  pinTarget(db, cfg, binding, false);
+  if (!cfg.key) throw Error('Missing TDAI_USER_KEY');
+  const response = await post(cfg, binding, 'binding/resolve', {}, retry);
+  if (Object.entries(binding).some(([key, value]) => response[key] != null && response[key] !== value))
+    throw Error('BINDING_CONFLICT: unexpected binding response');
+  pinTarget(db, cfg, binding, true);
+  const actor = response.user_id ? digest('user', response.user_id) : digest('key', cfg.key);
+  const { changes } = db
+    .prepare(
+      `UPDATE bindings SET actor=?
+    WHERE session=? AND (actor IS NULL OR actor=? OR actor=?)`,
+    )
+    .run(actor, binding.session_id, actor, digest('key', cfg.key));
+  if (!changes) throw Error('ACCOUNT_CHANGED: restore the original account');
+  cfg.userId = response.user_id;
+  if (cfg.userId) {
+    db.prepare(
+      `INSERT INTO session_callers(session,user_id,proof) VALUES (?,?,?)
+       ON CONFLICT(session) DO UPDATE SET user_id=excluded.user_id,proof=excluded.proof
+       WHERE session_callers.proof<>excluded.proof`,
+    ).run(binding.session_id, cfg.userId, digest('read', binding.session_id, cfg.userId, cfg.key));
+  }
+  return response;
+}
+
+export async function checkSession(cfg, binding, { resume = false } = {}) {
+  if (resume && !existsSync(file)) return;
+  const db = openState();
+  try {
+    if (resume) {
+      pinTarget(db, cfg, binding, false);
+      const last = db
+        .prepare(
+          `SELECT b.actor, c.user_id, c.proof FROM bindings b
+         LEFT JOIN session_callers c ON b.session=c.session WHERE b.session=?`,
+        )
+        .get(binding.session_id);
+      if (!last) return;
+      // Skip an extra round trip on the turn's critical path only if the
+      // credential and target are unchanged. Key rotation must resolve again.
+      if (
+        last.user_id &&
+        last.actor === digest('user', last.user_id) &&
+        last.proof === digest('read', binding.session_id, last.user_id, cfg.key)
+      ) {
+        cfg.userId = last.user_id;
+        return;
+      }
+    }
+    return await authorize(db, cfg, binding);
+  } finally {
+    db.close();
+  }
+}
+
+export function isolated(session) {
+  if (!existsSync(file)) return [];
+  const db = openState();
+  try {
+    return db
+      .prepare(
+        'SELECT session, channel, offset, step, message FROM isolated WHERE ? IS NULL OR session=? ORDER BY session, offset',
+      )
+      .all(session ?? null, session ?? null);
+  } finally {
+    db.close();
+  }
+}
