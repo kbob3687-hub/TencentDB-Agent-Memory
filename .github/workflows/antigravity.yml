@@ -8,6 +8,8 @@ on:
       - '.github/workflows/antigravity.yml'
       - 'adapters/antigravity/**'
       - 'agents/asset-import.ts'
+      - 'agents/antigravity/**'
+      - 'MemoryProxy/src/supported-agents.ts'
       - 'MemoryKnowledge/src/store/wiki-service.ts'
       - 'MemoryCore/**'
       - 'MemoryPanel/**'
@@ -22,15 +24,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm install --prefix MemoryCore --legacy-peer-deps --ignore-scripts
+      - run: npm install --prefix MemoryCore --legacy-peer-deps --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always
       # The mirror embeds /npm/ in its tarball URLs. Preserve the locked versions and integrity hashes.
       - run: sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/package-lock.json
       - run: npm ci --prefix MemoryPanel --replace-registry-host=always
       - run: npm run build --prefix MemoryPanel
+      - run: npm test --prefix MemoryPanel -- --maxWorkers=2 --minWorkers=1
       - run: node --test adapters/antigravity/test/transcript.test.mjs
+      - run: node --import tsx --test scripts/test-antigravity-context.mjs
+        working-directory: MemoryCore
       - run: node --import tsx scripts/test-antigravity-state.ts --mongo
         working-directory: MemoryCore
+      - run: python3 -m zipfile -e MemoryPanel/web/public/downloads/tdam-0.2.0.zip candidate
       - run: node adapters/antigravity/test/smoke.mjs --fixture
+        env:
+          TDAI_TEST_CANDIDATE_DIR: ${{ github.workspace }}/candidate
       - run: node adapters/antigravity/test/smoke.mjs --mongo
 
   candidate:
@@ -47,8 +55,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: node --test adapters/antigravity/test/transcript.test.mjs adapters/antigravity/test/candidate.test.mjs
-      - run: python adapters/antigravity/package.py dist
+      - run: python adapters/antigravity/package.py dist --check-panel
+      - run: node --test --test-concurrency=1 adapters/antigravity/test/transcript.test.mjs adapters/antigravity/test/candidate.test.mjs adapters/antigravity/test/importer.test.mjs adapters/antigravity/test/recovery.test.mjs
+      - run: python adapters/antigravity/test/ci-agy.py
+      - run: node --test adapters/antigravity/test/distribution.test.mjs
+      - name: Verify Panel commands against the extracted ZIP
+        if: runner.os == 'Linux'
+        env:
+          TDAI_TEST_CANDIDATE_DIR: ${{ github.workspace }}/candidate
+        run: |
+          python -m zipfile -e MemoryPanel/web/public/downloads/tdam-0.2.0.zip candidate
+          sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/web/package-lock.json
+          npm ci --prefix MemoryPanel/web --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm test --prefix MemoryPanel/web -- --maxWorkers=2 --minWorkers=1
+          npm run build --prefix MemoryPanel/web
+          cmp MemoryPanel/web/dist/downloads/tdam-0.2.0.zip MemoryPanel/web/public/downloads/tdam-0.2.0.zip
       - uses: actions/upload-artifact@v4
         with:
           name: tdam-${{ runner.os }}-${{ github.sha }}

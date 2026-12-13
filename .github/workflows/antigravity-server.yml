@@ -25,7 +25,12 @@ jobs:
       - run: sed -i 's#https://mirrors.tencent.com/npm/#https://registry.npmjs.org/#g' MemoryPanel/package-lock.json
       - run: npm ci --prefix MemoryPanel --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run build --prefix MemoryPanel
+      - run: npm test --prefix MemoryPanel -- --maxWorkers=2 --minWorkers=1
+      - run: node --import tsx --test scripts/test-antigravity-context.mjs
+        working-directory: MemoryCore
       - run: node --import tsx scripts/test-antigravity-state.ts --mongo
+        working-directory: MemoryCore
+      - run: node --import tsx scripts/test-antigravity-workers.mjs
         working-directory: MemoryCore
       - run: node MemoryCore/scripts/test-antigravity-http.mjs
       - run: node MemoryCore/scripts/test-antigravity-http.mjs --mongo
