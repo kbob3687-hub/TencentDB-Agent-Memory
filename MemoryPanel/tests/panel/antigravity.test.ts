@@ -1,0 +1,116 @@
+import { Hono } from 'hono';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { InstanceRegistry } from '../../src/panel/config/instance-registry.js';
+import { registerChatMemoryRoutes } from '../../src/panel/http/routes/chat-memory.js';
+import { FetchKernelHttpAdapter } from '../../src/panel/kernel/adapters/fetch-kernel-http-adapter.js';
+import { FetchMetaKernelAdapter } from '../../src/panel/kernel/adapters/fetch-meta-kernel-adapter.js';
+import { FetchSkillKernelAdapter } from '../../src/panel/kernel/adapters/fetch-skill-kernel-adapter.js';
+import { HttpKnowledgeClient } from '../../src/panel/kernel/adapters/http-knowledge-client.js';
+import type { PanelDeps } from '../../src/panel/panel-deps.js';
+
+const entry = {
+  instance_id: 'one', name: 'instance', gateway_endpoint: 'https://core.test', api_key: 'gateway-secret',
+};
+const target = { team_id: 'team', agent_id: 'own', session_id: 'agy-00000000-1234-4567-8567-000000000001' };
+const binding = { ...target, protocol_version: 1, capabilities: ['context', 'capture/append'] };
+const response = (data: unknown, code = 0, message = 'ok', status = code || 200) =>
+  Response.json({ code, data, message }, { status });
+
+/** Exercise Hono, instance headers and real HTTP adapters. Only the two upstreams are stubbed. */
+function panel() {
+  const log = vi.fn();
+  const kernelHttp = new FetchKernelHttpAdapter({ info: log, warn: log } as never);
+  const app = new Hono();
+  registerChatMemoryRoutes(app, {
+    instanceRegistry: new InstanceRegistry([entry]),
+    kernelHttp,
+    metaKernel: new FetchMetaKernelAdapter(kernelHttp, 1000),
+    skillKernel: new FetchSkillKernelAdapter(kernelHttp, 1000),
+    knowledgeClientFactory: (serviceId: string) =>
+      new HttpKnowledgeClient({ baseUrl: 'https://knowledge.test', authToken: 'ks-secret', serviceId }),
+  } as PanelDeps);
+  const upstream = vi.fn<(path: string, data: Record<string, unknown>, headers: Headers) => Response>();
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    const data = JSON.parse(init.body as string);
+    if (path === '/v3/meta/auth/verify') {
+      const key = data.user_key;
+      return response({ valid: key !== 'expired', user: { user_id: key === 'bob-key' ? 'bob' : 'alice' } });
+    }
+    return upstream(path, data, new Headers(init.headers));
+  });
+  function request(route: string, body: object = {}, key = 'alice-key', instance = 'one') {
+    return app.request('/native/antigravity/' + route, {
+      method: 'POST',
+      headers: { 'X-Tdai-Service-Id': instance, 'X-Tdai-User-Key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...target, ...body }),
+    });
+  }
+  return { request, upstream, log };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Antigravity native boundaries', () => {
+  it('binds the verified identity across key rotation, and rejects stale accounts and instance overrides', async () => {
+    const { upstream, request, log } = panel();
+    upstream.mockImplementation(() => response(binding));
+    for (const key of ['alice-key', 'alice-rotated']) {
+      const res = await request('binding/resolve', {}, key);
+      expect(await res.json()).toMatchObject({ code: 0, data: { ...binding, user_id: 'alice' } });
+      const [, body, headers] = upstream.mock.lastCall!;
+      expect(body.user_id).toBe('alice');
+      expect(headers.get('X-Tdai-User-Key')).toBe(key);
+      expect(headers.get('X-Tdai-Service-Id')).toBe('one');
+    }
+    expect((await request('capture/append', { user_id: 'alice' }, 'bob-key')).status).toBe(403);
+    expect((await request('skill/flush', {}, 'expired')).status).toBe(401);
+    expect((await request('context', { service_id: 'two' })).status).toBe(403);
+    expect((await request('assets/query', {}, 'alice-key', 'two')).status).toBe(400);
+    expect(upstream).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/alice-key|alice-rotated|gateway-secret/);
+  });
+
+  it.each([
+    ['HTML 404', () => new Response('Missing route', { status: 404 })],
+    ['JSON 404', () => response(null, 404, 'Not found')],
+    ['missing protocol', () => response(target)],
+    ['different protocol', () => response({ ...binding, protocol_version: 2 })],
+    ['missing deduplication', () => response({ ...binding, capabilities: ['context'] })],
+  ] as const)('reports an old Core (%s) without falling back to legacy writes', async (_, reply) => {
+    const { request, upstream } = panel();
+    upstream.mockImplementation(reply);
+    const res = await request('binding/resolve');
+    expect(res.status).toBe(426);
+    expect(await res.json()).toMatchObject({ code: 426, message: 'ANTIGRAVITY_CORE_UPGRADE_REQUIRED' });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves business denials, rejects false success on HTTP errors and omits message text from logs', async () => {
+    const { request, upstream, log } = panel();
+    upstream.mockImplementationOnce(() => response(null, 403, 'TARGET_NOT_WRITABLE', 200))
+      .mockImplementationOnce(() => response({ duplicate: false }, 0, 'ok', 503))
+      .mockImplementationOnce(() => response({ content: 'sensitive-output' }));
+    expect((await request('binding/resolve')).status).toBe(403);
+    expect((await request('capture/append', { event: { content: 'sensitive-input' } })).status).toBe(502);
+    expect((await request('context', { query: 'sensitive-query' })).status).toBe(200);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive-');
+  });
+
+  it('checks Skill authorization for each attachment, even after a successful read', async () => {
+    const { request, upstream, log } = panel();
+    const skill = { asset_id: 'skill-1', asset_type: 'skill' };
+    const get = (path: string) => request('assets/query', { ...skill, operation: 'skill.read', path });
+    upstream.mockImplementationOnce(() => response(skill))
+      .mockImplementationOnce(() => response({ content: 'private-attachment' }))
+      .mockImplementationOnce(() => response(null, 403, 'ASSET_NOT_BOUND'))
+      .mockImplementationOnce(() => response(skill))
+      .mockImplementationOnce(() => response({ ...skill, asset_id: 'skill-other' }));
+    expect((await get('docs/参考资料.md')).status).toBe(200);
+    expect((await get('docs/参考资料.md')).status).toBe(403);
+    expect((await get('../other.md')).status).toBe(400);
+    expect((await get('docs/参考资料.md')).status).toBe(403);
+    expect(upstream.mock.calls.filter(([path]) => path === '/v3/skill/files/read')).toHaveLength(1);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private-attachment');
+  });
+});

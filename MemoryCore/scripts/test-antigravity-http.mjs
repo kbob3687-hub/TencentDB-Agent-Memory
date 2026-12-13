@@ -220,7 +220,9 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     }));
     const binding = await native('binding/resolve', target());
     assert.equal(binding.protocol_version, 1);
+    assert.equal(binding.user_id, user.user_id);
     assert.ok(binding.capabilities.includes('skill/flush'));
+    await assert.rejects(native('binding/resolve', { ...target(), instance_id: 'other' }), /403 NATIVE_IDENTITY_MISMATCH/);
     const flush = (extra = {}, credential = key) =>
       native('skill/flush', { ...target(), ...extra }, credential);
     await assert.rejects(flush({ session_id: 'agy-' + randomUUID() }), /404 BINDING_NOT_FOUND/);
@@ -239,8 +241,9 @@ export async function withNativeTestbed({ startKnowledge, verify, testLlm } = {}
     );
     await assert.rejects(
       flush({ user_id: user.user_id }, other.default_user_key),
-      /403 TARGET_NOT_WRITABLE/,
+      /403 NATIVE_IDENTITY_MISMATCH/,
     );
+    await assert.rejects(flush({}, other.default_user_key), /403 TARGET_NOT_WRITABLE/);
     // A directory at the disposable task-index path makes publishing the archive fail.
     // Removing it must allow the same buffered message to be archived on retry.
     const taskIndex = join(

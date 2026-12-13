@@ -126,7 +126,16 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
       const ctx = buildCtx(c);
       const caller = await resolveCallerUserId(deps, ctx);
       if (!caller) return respondControlError(c, 401, "INVALID_USER_KEY");
+      c.set("resolvedUserId", caller);
       const body = await readJson(c);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return respondControlError(c, 400, "INVALID_NATIVE_REQUEST");
+      }
+      if ((body.user_id !== undefined && body.user_id !== caller) ||
+          (body.service_id !== undefined && body.service_id !== ctx.instanceId) ||
+          (body.instance_id !== undefined && body.instance_id !== ctx.instanceId)) {
+        return respondControlError(c, 403, "NATIVE_IDENTITY_MISMATCH");
+      }
       const native = (fields: Record<string, unknown>) => deps.kernelHttp.postEnvelope("/v3" + path, {
         session_id: body.session_id, team_id: body.team_id, agent_id: body.agent_id, user_id: caller,
         task_id: body.task_id, ...fields,
@@ -135,7 +144,10 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
       if (operation === "assets/query" && (action === "skill.read" || action === "kb.tools" || action === "kb.read")) {
         const inspected = await native({ operation: "asset.inspect", asset_id: body.asset_id });
         if (inspected.code !== 0) return respondEnvelope(c, inspected);
-        const asset = inspected.data as { asset_id: string; asset_type: string };
+        const asset = inspected.data as { asset_id: string; asset_type: string } | null;
+        if (!asset || !asset.asset_id || asset.asset_id !== body.asset_id) {
+          return respondControlError(c, 403, "ASSET_NOT_BOUND");
+        }
         if (action === "skill.read") {
           if (asset.asset_type !== "skill") return respondControlError(c, 400, "EXPECTED_SKILL");
           const params: Record<string, unknown> = { skill_id: asset.asset_id, team_id: body.team_id };
@@ -160,6 +172,17 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
         reason: body.reason, phase: body.phase, limit: body.limit, offset: body.offset, channel: body.channel,
         asset_id: body.asset_id, path: body.path,
       });
+      if (operation === "binding/resolve") {
+        const binding = response.data as { protocol_version?: unknown; capabilities?: unknown } | null;
+        if (response.code === 404 || (response.code === 0 && (
+          binding?.protocol_version !== 1 || !Array.isArray(binding.capabilities) ||
+          !binding.capabilities.includes("capture/append")
+        ))) {
+          return respondControlError(c, 426, "ANTIGRAVITY_CORE_UPGRADE_REQUIRED");
+        }
+        // Stable across key rotations. Clients must not replay another account's pending work.
+        if (response.code === 0) return respondEnvelope(c, { ...response, data: { ...binding, user_id: caller } });
+      }
       return respondEnvelope(c, response);
     });
   }
