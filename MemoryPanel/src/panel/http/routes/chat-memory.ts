@@ -34,6 +34,7 @@
 import type { Hono } from "hono";
 import { validatePanelMetaHeaders } from "../middleware/validate-panel-headers.js";
 import { respondControlError, respondEnvelope } from "../envelope.js";
+import { CoreUpstreamError } from "../../domain/errors.js";
 import type { PanelDeps } from "../../panel-deps.js";
 import {
   toKernelCredentials,
@@ -160,14 +161,22 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
           return respondEnvelope(c, await deps.skillKernel.invoke(body.path ? "files/read" : "get", params, ctx));
         }
         if (asset.asset_type !== "llm_wiki" && asset.asset_type !== "code_graph") return respondControlError(c, 400, "EXPECTED_KNOWLEDGE");
-        const client = deps.knowledgeClientFactory(ctx.instanceId);
-        const catalog = await client.listReadTools(asset.asset_id);
-        if (catalog.knowledge_id !== asset.asset_id) return respondControlError(c, 502, "INVALID_KNOWLEDGE_CATALOG");
-        if (action === "kb.tools") return respondEnvelope(c, okEnvelope(c, catalog));
-        const tool = catalog.tools.find(t => t.name === body.tool);
-        if (!tool || !validReadParams(tool.params, body.params)) return respondControlError(c, 400, "INVALID_KNOWLEDGE_TOOL");
-        const data = await client.callReadTool(asset.asset_id, tool.name, body.params);
-        return respondEnvelope(c, okEnvelope(c, data));
+        try {
+          const client = deps.knowledgeClientFactory(ctx.instanceId);
+          const catalog = await client.listReadTools(asset.asset_id);
+          if (catalog?.knowledge_id !== asset.asset_id || !Array.isArray(catalog.tools)) return respondControlError(c, 502, "INVALID_KNOWLEDGE_CATALOG");
+          if (action === "kb.tools") return respondEnvelope(c, okEnvelope(c, catalog));
+          const tool = catalog.tools.find(t => t.name === body.tool);
+          if (!tool || !validReadParams(tool.params, body.params)) return respondControlError(c, 400, "INVALID_KNOWLEDGE_TOOL");
+          const data = await client.callReadTool(asset.asset_id, tool.name, body.params);
+          return respondEnvelope(c, okEnvelope(c, data));
+        } catch (error) {
+          // Never forward upstream diagnostics, credentials or tool output.
+          if (error instanceof CoreUpstreamError && error.httpStatus >= 400 && error.httpStatus < 500) {
+            return respondControlError(c, error.httpStatus, "KNOWLEDGE_REQUEST_REJECTED");
+          }
+          return respondControlError(c, 503, "KNOWLEDGE_UNAVAILABLE");
+        }
       }
       const response = await native({
         event: body.event, event_id: body.event_id, query: body.query, operation: action,

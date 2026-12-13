@@ -17,7 +17,7 @@ const response = (data: unknown, code = 0, message = 'ok', status = code || 200)
   Response.json({ code, data, message }, { status });
 
 /** Exercise Hono, instance headers and real HTTP adapters. Only the two upstreams are stubbed. */
-function panel() {
+function panel(factory?: PanelDeps["knowledgeClientFactory"]) {
   const log = vi.fn();
   const kernelHttp = new FetchKernelHttpAdapter({ info: log, warn: log } as never);
   const app = new Hono();
@@ -26,8 +26,8 @@ function panel() {
     kernelHttp,
     metaKernel: new FetchMetaKernelAdapter(kernelHttp, 1000),
     skillKernel: new FetchSkillKernelAdapter(kernelHttp, 1000),
-    knowledgeClientFactory: (serviceId: string) =>
-      new HttpKnowledgeClient({ baseUrl: 'https://knowledge.test', authToken: 'ks-secret', serviceId }),
+    knowledgeClientFactory: factory ?? ((serviceId: string) =>
+      new HttpKnowledgeClient({ baseUrl: 'https://knowledge.test', authToken: 'ks-secret', serviceId })),
   } as PanelDeps);
   const upstream = vi.fn<(path: string, data: Record<string, unknown>, headers: Headers) => Response>();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -124,6 +124,37 @@ describe('Antigravity native boundaries', () => {
     expect((await get('docs/参考资料.md')).status).toBe(403);
     expect(upstream.mock.calls.filter(([path]) => path === '/v3/skill/files/read')).toHaveLength(1);
     expect(JSON.stringify(log.mock.calls)).not.toContain('private-attachment');
+  });
+
+  it.each(['factory', 'list', 'call'])('reports unavailable Knowledge at %s without leaking details', async (stage) => {
+    const offline = () => { throw new TypeError('private upstream unavailable'); };
+    const { upstream, request } = panel(stage === 'factory' ? offline : undefined);
+    const asset = { asset_id: 'wiki-1', asset_type: 'llm_wiki' };
+    upstream.mockImplementation((path) => {
+      if (path.endsWith('/assets/query')) return response(asset);
+      if (stage === 'call' && path.endsWith('/tools/list')) return response({
+        knowledge_id: asset.asset_id, tools: [{ name: 'read_page', params: {} }],
+      });
+      return offline();
+    });
+    const res = await request('assets/query', { operation: stage === 'call' ? 'kb.read' : 'kb.tools',
+      asset_id: asset.asset_id, tool: 'read_page', params: {} });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: 503, message: 'KNOWLEDGE_UNAVAILABLE' });
+  });
+
+  it('preserves Knowledge denials separately from outages and malformed catalogs', async () => {
+    const { upstream, request } = panel();
+    const asset = { asset_id: 'wiki-1', asset_type: 'llm_wiki' };
+    const query = () => request('assets/query', { operation: 'kb.tools', asset_id: asset.asset_id });
+    upstream.mockImplementationOnce(() => response(asset))
+      .mockImplementationOnce(() => response(null, 403, 'private denial'))
+      .mockImplementationOnce(() => response(asset))
+      .mockImplementationOnce(() => response(null));
+    const denied = await query();
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).not.toContain('private denial');
+    expect((await query()).status).toBe(502);
   });
 
   it('only dispatches a registered read with matching params on the currently bound knowledge asset', async () => {
