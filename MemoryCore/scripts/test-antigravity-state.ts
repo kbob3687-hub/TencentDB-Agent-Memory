@@ -74,21 +74,45 @@ async function check(store: IMetadataStore) {
   assert.equal((await stale).message, "LEASE_LOST");
   assert.equal(((await newer()).data as {record_id: string}).record_id, "msg-1");
 
-  for (const [step, status] of ["confirmed", "uncertain", "writing"].entries()) {
+  for (const [step, status] of ["confirmed", "committed", "uncertain", "writing"].entries()) {
     const pos = 10 + step;
     const receipt = hash(["chat", bindingKey, pos, 0]);
     const fingerprint = hash([body.event.role, body.event.content]);
-    await store.insertNativeState(receipt, JSON.stringify({ fingerprint, status, record_id: "legacy" }));
+    const accepted = status === "confirmed" || status === "committed";
+    await store.insertNativeState(receipt, JSON.stringify({ fingerprint, status, record_id: accepted ? "legacy" : undefined }));
     const legacy = () => nativeCapture("append", { ...body, event: { ...body.event, step: pos } },
       "key", "instance", "trace", metadata, write, () => time);
-    if (status === "confirmed") {
-      assert.equal(((await legacy()).data as {record_id: string}).record_id, "legacy");
+    const before = calls;
+    if (accepted) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const data = (await legacy()).data as { record_id: string; result: string; duplicate: boolean };
+        assert.deepEqual([data.record_id, data.result, data.duplicate], ["legacy", "legacy", true]);
+      }
+      assert.equal(calls, before);
     } else {
       assert.equal((await legacy()).message, "IN_PROGRESS");
-      time += CAPTURE_LEASE_MS;
+      time += CAPTURE_LEASE_MS - 1;
+      assert.equal((await legacy()).message, "IN_PROGRESS");
+      assert.equal(calls, before);
+      time++;
       assert.equal((await legacy()).code, 0);
+      assert.equal(calls, before + 1);
     }
     assert.equal(JSON.parse((await store.readNativeState(receipt))!).status, "committed");
+  }
+  const fingerprint = hash([body.event.role, body.event.content]);
+  for (const channel of ["chat", "skill"]) {
+    for (const [index, raw] of ['{', JSON.stringify({ fingerprint, status: "committed" })].entries()) {
+      const step = 20 + index;
+      const damaged = hash([channel, bindingKey, step, 0]);
+      await store.insertNativeState(damaged, raw);
+      for (const op of ["append", "status"] as const) {
+        const broken = await nativeCapture(op, { ...body, channel, event: { ...body.event, step } },
+          "key", "instance", "trace", metadata, async () => assert.fail("must not rewrite a damaged receipt"));
+        assert.equal(broken.message, "INVALID_RECEIPT_STATE");
+      }
+      assert.equal(await store.readNativeState(damaged), raw);
+    }
   }
   const conflict = await nativeCapture("bind", { ...body, agent_id: "b" }, "key", "instance", "trace", metadata, write);
   assert.equal(conflict.code, 409);

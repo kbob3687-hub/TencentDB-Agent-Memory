@@ -21,16 +21,36 @@ function digest(fields: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
+// Neither diagnostics nor retries may report a damaged receipt as confirmed.
+function readReceipt(raw: string, channel: unknown) {
+  let row;
+  try { row = JSON.parse(raw); } catch { return null; }
+  if (typeof row?.fingerprint !== "string") return null;
+  if (row.status === "confirmed" || row.status === "committed") {
+    if (channel === "chat") {
+      if (typeof row.record_id !== "string" || !row.record_id) return null;
+      // Older Chat Memory receipts only stored record_id, including the first leased format.
+      row.result ??= row.record_id;
+    } else if (!row.result || typeof row.result !== "object" || Array.isArray(row.result)) return null;
+  } else if (row.status === "in_progress") {
+    if (!Number.isFinite(row.expires_at)) return null;
+  } else if (row.status !== "writing" && row.status !== "uncertain") return null;
+  return row;
+}
+
 export async function nativeCapture(operation: Operation, body: unknown, userKey: string, instanceId: string, requestId: string,
   metadata: MetadataService, append: (message: CaptureMessage) => Promise<string | Record<string, unknown>>, now = Date.now) {
   const parsed = binding.safeParse(body);
   if (!parsed.success) return errorEnvelope(400, "INVALID_BINDING", requestId);
   const input = event.safeParse((body as { event?: unknown }).event);
   if (operation === "append" && !input.success) return errorEnvelope(400, "INVALID_CAPTURE_EVENT", requestId);
-  const channel = (body as {channel?: unknown}).channel ?? "chat";
+  const { channel = "chat" } = body as { channel?: unknown };
+  if ((operation === "append" || operation === "status") && channel !== "chat" && channel !== "skill") {
+    return errorEnvelope(400, "INVALID_CAPTURE_CHANNEL_OR_PAIR", requestId);
+  }
   if (operation === "append" && input.success) {
     const pair = input.data.role === "tool_pair";
-    if ((channel !== "chat" && channel !== "skill") || (pair && (channel !== "skill" || !input.data.tool_name || input.data.result === undefined))) {
+    if (pair && (channel !== "skill" || !input.data.tool_name || input.data.result === undefined)) {
       return errorEnvelope(400, "INVALID_CAPTURE_CHANNEL_OR_PAIR", requestId);
     }
   }
@@ -63,9 +83,10 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
   if (operation === "status") {
     const pos = event.pick({ step: true, fragment: true }).safeParse((body as { event?: unknown }).event);
     if (!pos.success) return errorEnvelope(400, "INVALID_EVENT_POSITION", requestId);
-    const stored = await state.readNativeState(digest(["chat", key, pos.data.step, pos.data.fragment]));
-    if (!stored) return successEnvelope({ status: "missing" }, requestId);
-    const row = JSON.parse(stored);
+    const stored = await state.readNativeState(digest([channel, key, pos.data.step, pos.data.fragment]));
+    if (stored === null) return successEnvelope({ status: "missing" }, requestId);
+    const row = readReceipt(stored, channel);
+    if (!row) return errorEnvelope(503, "INVALID_RECEIPT_STATE", requestId);
     // Keep the original diagnostic endpoint compatible with existing clients.
     const status = row.status === "committed" ? "confirmed" : row.status;
     const record_id = row.record_id;
@@ -83,7 +104,8 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
     for (;;) {
       const raw = await state.readNativeState(receipt);
       if (raw === null) return errorEnvelope(503, "RECEIPT_UNAVAILABLE", requestId);
-      const previous = JSON.parse(raw);
+      const previous = readReceipt(raw, channel);
+      if (!previous) return errorEnvelope(503, "INVALID_RECEIPT_STATE", requestId);
       if (fingerprint !== previous.fingerprint) return errorEnvelope(409, "EVENT_CONFLICT", requestId);
       if (previous.status === "confirmed" || previous.status === "committed") {
         if (previous.status === "confirmed") {
@@ -98,9 +120,6 @@ export async function nativeCapture(operation: Operation, body: unknown, userKey
           return busy(expires);
         }
         continue;
-      }
-      if (previous.status !== "in_progress" || !Number.isFinite(previous.expires_at)) {
-        return errorEnvelope(503, "INVALID_RECEIPT_STATE", requestId);
       }
       if (previous.expires_at > now()) return busy(previous.expires_at);
       if (await state.replaceNativeState(receipt, raw, claim)) break;
