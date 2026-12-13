@@ -10,8 +10,8 @@ const run = promisify(execFile);
 
 // Uses two distinct native agy sessions. Both end before the host model runs.
 // An independent local inference server performs Core's normal background L1 extraction.
-export async function verifyModelRecall({ work, repo, hookEnv, native, target }) {
-  const workspace = join(work, 'cross-session');
+export async function verifyModelRecall({ work, repo, hookEnv, native, target, otherTarget }) {
+  const workspace = join(work, '跨会话 recall');
   const home = join(work, 'recall-home');
   const src = process.env.TDAI_TEST_CANDIDATE_DIR || join(repo, 'adapters/antigravity');
   const probe = join(workspace, 'observe.cjs');
@@ -27,10 +27,12 @@ const {readFileSync,appendFileSync}=require('node:fs');
 const {spawnSync}=require('node:child_process');
 const input=readFileSync(0,'utf8');
 const e=JSON.parse(input);
+const start=performance.now();
 const child=spawnSync(process.execPath,[${JSON.stringify(join(src, 'src/hook.mjs'))}],{input,encoding:'utf8',windowsHide:true});
-if(child.status!==0 || child.stderr.includes('[tdam]')) throw Error(child.stderr);
-const response=JSON.parse(child.stdout);
-appendFileSync(${JSON.stringify(trace)},JSON.stringify({id:e.conversationId,event:e.hookEventName,response})+'\\n');
+const ms=Math.round(performance.now()-start);
+const failed=child.status!==0 || child.stderr.includes('[tdam]');
+const response=JSON.parse(child.stdout || '{}');
+appendFileSync(${JSON.stringify(trace)},JSON.stringify({id:e.conversationId,event:e.hookEventName,ms,response,failed})+'\\n');
 if(e.hookEventName==='PreInvocation'){
   (response.injectSteps??=[]).push({errorMessage:{userMessage:'Local recall check complete.'}});
   response.terminationBehavior='terminate';
@@ -55,6 +57,11 @@ console.log(JSON.stringify(response));`,
     });
     const output = JSON.parse(result.stdout);
     assert.ok(output.conversation_id);
+    assert.equal(output.usage?.output_tokens ?? 0, 0);
+    const records = (await readFile(trace, 'utf8')).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((event) => event.id === output.conversation_id);
+    assert.deepEqual(records.map(({ event }) => event), ['SessionStart', 'PreInvocation', 'Stop']);
+    assert.ok(records.every(({ failed }) => !failed), JSON.stringify(records.map(({ event, ms, failed }) => ({ event, ms, failed }))));
     return output.conversation_id;
   }
   const first = await session(
@@ -62,7 +69,9 @@ console.log(JSON.stringify(response));`,
   );
   const firstBinding = { ...target, session_id: 'agy-' + first };
   const history = await native('assets/query', { ...firstBinding, operation: 'conversation.query' });
-  assert.match(JSON.stringify(history.messages), /glacier blue/);
+  assert.equal(history.messages.length, 1);
+  assert.equal(history.messages[0].role, 'user');
+  assert.match(history.messages[0].content, /glacier blue/);
   let recalled, query;
   for (let attempt = 0; attempt < 120 && !recalled; attempt++) {
     for (query of ['glacier', '冰川蓝']) {
@@ -89,6 +98,16 @@ console.log(JSON.stringify(response));`,
     }
   });
   assert.ok(sourceMatches, 'The recalled record must originate from the first CLI session');
+  // The same caller in the same Team must not retrieve the first Agent's private L1.
+  assert.notEqual(otherTarget.agent_id, target.agent_id);
+  assert.equal(otherTarget.team_id, target.team_id);
+  await native('binding/resolve', otherTarget);
+  const control = await native('context', { ...otherTarget, phase: 'turn', query });
+  assert.ok(Array.isArray(control.items));
+  const matches = control.items.filter((item) => item.id === recalled.id || item.content === recalled.content);
+  assert.equal(matches.length, 0, 'unrelated Agent retrieved private L1');
+  const isolation = { agent_id: otherTarget.agent_id, query, private_matches: matches.length };
+  console.log('PASS unrelated Agent private L1 matches:', matches.length);
   const second = await session(query);
   assert.notEqual(first, second);
   const events = (await readFile(trace, 'utf8')).trim().split(/\r?\n/).map(JSON.parse);
@@ -98,11 +117,14 @@ console.log(JSON.stringify(response));`,
     injection?.includes('Memory: ' + recalled.content),
     'second session did not inject extracted L1',
   );
-  const evidence = { first, second, l0: history.messages, l1: recalled, injection };
+  const timings = events.map(({ event, ms }) => ({ event, ms }));
+  const extraction = process.env.TDAI_TEST_FIXED_L1 === 'true' ? 'fixed response fixture' : 'local inference';
+  const evidence = { extraction, first, second, l0: history.messages, l1: recalled, isolation, injection, timings };
+  console.log('CLI Hook timings (ms)', JSON.stringify(timings));
   if (process.env.TDAI_TEST_MODEL_EVIDENCE)
-    await writeFile(process.env.TDAI_TEST_MODEL_EVIDENCE, JSON.stringify(evidence, null, 2));
+    await writeFile(process.env.TDAI_TEST_MODEL_EVIDENCE, JSON.stringify(evidence, null, 2) + '\n');
   console.log(
-    'PASS two real CLI sessions, local model L1 extraction and injected recall:',
+    'PASS two real CLI sessions, ' + extraction + ', L1 ingestion and injected recall:',
     recalled.content,
   );
 }

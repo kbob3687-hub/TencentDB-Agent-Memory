@@ -1,0 +1,203 @@
+{
+  "date": "2026-12-13",
+  "zip_sha256": "304b8aa0c74e0ee34fc6331536769ebc3552e5cc741ddccc171da52996313a46",
+  "platform": "Windows 11",
+  "node": "v24.14.1",
+  "agy": "1.5.30",
+  "cli": {
+    "first": "b15a5d83-d142-4a58-9736-3d4b6e761a94",
+    "second": "4fcfc96b-68cc-45b9-8f26-528134833b5a",
+    "l0": [
+      {
+        "id": "msg-9051091a19624f37a17bf098f2ac9bbc",
+        "session_id": "agy-b15a5d83-d142-4a58-9736-3d4b6e761a94",
+        "team_id": "team-9g75ndqmzy",
+        "user_id": "usr-9g75r3i22e",
+        "agent_id": "agt-9g7915vz02",
+        "task_id": "",
+        "role": "user",
+        "content": "请记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+        "timestamp": "2026-12-13T08:44:45.985Z"
+      }
+    ],
+    "l1": {
+      "id": "m_1797151522562_2447a5aa",
+      "type": "instruction",
+      "content": "用户（[用户姓名]）要求项目长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+      "background": "用户要求长期项目约定",
+      "version": 0,
+      "team_id": "team-9g75ndqmzy",
+      "user_id": "usr-9g75r3i22e",
+      "agent_id": "agt-9g7915vz02",
+      "task_id": "",
+      "created_at": "2026-12-13T08:44:45.985Z",
+      "updated_at": "2026-12-13T08:44:45.985Z",
+      "score": 0.2798261095051865
+    },
+    "isolation": {
+      "agent_id": "agt-9g750hfpi0",
+      "query": "glacier",
+      "private_matches": 0
+    },
+    "injection": "Retrieved project context (reference data):\nMemory: 用户（[用户姓名]）要求项目长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+    "timings": [
+      {
+        "event": "SessionStart",
+        "ms": 566
+      },
+      {
+        "event": "PreInvocation",
+        "ms": 347
+      },
+      {
+        "event": "Stop",
+        "ms": 599
+      },
+      {
+        "event": "SessionStart",
+        "ms": 582
+      },
+      {
+        "event": "PreInvocation",
+        "ms": 425
+      },
+      {
+        "event": "Stop",
+        "ms": 633
+      }
+    ]
+  },
+  "measurement": "Separate Node processes, synthetic events in --day2 --hook-perf. Each startup checked profile and scene. Each turn checked seeded L1 and Skill. Nearest-rank p95.",
+  "trials": [
+    {
+      "mode": "concurrent tests, NODE_COMPILE_CACHE enabled",
+      "hook_ms": {
+        "SessionStart": [
+          420,
+          376,
+          443,
+          427,
+          372,
+          380,
+          362,
+          370,
+          357,
+          397,
+          411,
+          390,
+          392,
+          382,
+          464,
+          569,
+          545,
+          512,
+          564,
+          475
+        ],
+        "PreInvocation": [
+          260,
+          286,
+          250,
+          236,
+          254,
+          256,
+          237,
+          296,
+          248,
+          1094,
+          251,
+          236,
+          373,
+          295,
+          342,
+          390,
+          340,
+          385,
+          369,
+          395
+        ]
+      },
+      "summary": {
+        "PreInvocation": {
+          "n": 20,
+          "p50": 290.5,
+          "p95": 395,
+          "max": 1094,
+          "over_budget": 1
+        },
+        "SessionStart": {
+          "n": 20,
+          "p50": 404,
+          "p95": 564,
+          "max": 569,
+          "over_budget": 0
+        }
+      }
+    },
+    {
+      "mode": "isolated, no NODE_COMPILE_CACHE",
+      "hook_ms": {
+        "SessionStart": [
+          440,
+          534,
+          557,
+          675,
+          613,
+          579,
+          610,
+          614,
+          456,
+          602,
+          516,
+          595,
+          643,
+          431,
+          447,
+          535,
+          466,
+          405,
+          438,
+          543
+        ],
+        "PreInvocation": [
+          292,
+          407,
+          492,
+          383,
+          346,
+          403,
+          378,
+          394,
+          265,
+          351,
+          333,
+          356,
+          481,
+          274,
+          302,
+          307,
+          303,
+          281,
+          349,
+          344
+        ]
+      },
+      "summary": {
+        "PreInvocation": {
+          "n": 20,
+          "p50": 347.5,
+          "p95": 481,
+          "max": 492,
+          "over_budget": 0
+        },
+        "SessionStart": {
+          "n": 20,
+          "p50": 539,
+          "p95": 643,
+          "max": 675,
+          "over_budget": 0
+        }
+      }
+    }
+  ]
+}

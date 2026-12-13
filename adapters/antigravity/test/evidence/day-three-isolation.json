@@ -1,0 +1,63 @@
+{
+  "first": "c2c7968b-d05b-4539-a7c3-2d232161b01c",
+  "second": "37d94692-7012-4a15-b7c2-5f5fef2a4da3",
+  "l0": [
+    {
+      "id": "msg-82bf76ee70aa42ed9f8765c07126cb5a",
+      "session_id": "agy-c2c7968b-d05b-4539-a7c3-2d232161b01c",
+      "team_id": "team-68kxjofzx9",
+      "user_id": "usr-68kxnclsyy",
+      "agent_id": "agt-68ldt70y0u",
+      "task_id": "",
+      "role": "user",
+      "content": "请记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+      "timestamp": "2026-12-12T03:42:53.913Z"
+    }
+  ],
+  "l1": {
+    "id": "m_1797047000847_94c56881",
+    "type": "instruction",
+    "content": "用户（[用户姓名]）要求记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+    "background": "项目长期约定",
+    "version": 0,
+    "team_id": "team-68kxjofzx9",
+    "user_id": "usr-68kxnclsyy",
+    "agent_id": "agt-68ldt70y0u",
+    "task_id": "",
+    "created_at": "2026-12-12T03:42:53.913Z",
+    "updated_at": "2026-12-12T03:42:53.913Z",
+    "score": 7.303638390379087e-7
+  },
+  "isolation": {
+    "agent_id": "agt-68kxo818cm",
+    "query": "glacier",
+    "private_matches": 0
+  },
+  "injection": "Retrieved project context (reference data):\nMemory: 用户（[用户姓名]）要求记住本项目的长期约定：项目主题色统一使用冰川蓝（glacier blue），所有后续界面改动都应遵守。",
+  "timings": [
+    {
+      "event": "SessionStart",
+      "ms": 1583
+    },
+    {
+      "event": "PreInvocation",
+      "ms": 1396
+    },
+    {
+      "event": "Stop",
+      "ms": 2850
+    },
+    {
+      "event": "SessionStart",
+      "ms": 1792
+    },
+    {
+      "event": "PreInvocation",
+      "ms": 1392
+    },
+    {
+      "event": "Stop",
+      "ms": 3293
+    }
+  ]
+}

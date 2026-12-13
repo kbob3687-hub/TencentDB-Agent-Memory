@@ -18,21 +18,28 @@ export async function dayTwo({
   user,
   key,
   meta,
+  native,
   hookEnv,
   firstSession,
   coreCall,
 }) {
   const src = process.env.TDAI_TEST_CANDIDATE_DIR || join(repo, 'adapters/antigravity');
   const home = join(work, 'home');
-  const workspace = join(work, 'project with spaces');
+  const workspace = join(work, '项目 with spaces');
   const env = { ...hookEnv, HOME: home, USERPROFILE: home, TDAI_AGY_STATE_DIR: join(home, 'state') };
+  // The Panel guide supplies the target only at setup. Do not mask a missing
+  // or incorrect saved profile by leaking the testbed target into later Hooks.
+  const setup = ['--panel', env.TDAI_PANEL_URL, '--service', service, '--team', team, '--agent', agent];
+  for (const name of Object.keys(env))
+    if (name.startsWith('TDAI_') && !['TDAI_AGY_STATE_DIR', 'TDAI_USER_KEY'].includes(name))
+      delete env[name];
   await mkdir(workspace, { recursive: true });
   const command = async (exe, args, extra = {}) =>
     (await run(exe, args, { env, cwd: workspace, windowsHide: true, timeout: 60000, ...extra })).stdout;
   const cli = (...args) => command(process.execPath, [join(src, 'src/manage.mjs'), ...args]);
   for (const scope of [[], ['--workspace', workspace]]) {
     await cli('install', ...scope);
-    await cli('setup', ...scope, '--skill');
+    await cli('setup', ...scope, ...setup, '--skill');
     assert.equal(JSON.parse(await cli('doctor', ...scope)).protocol, 1);
     await cli('upgrade', ...scope);
     assert.equal(JSON.parse(await cli('status', ...scope)).installed, true);
@@ -55,7 +62,7 @@ export async function dayTwo({
     join(repo, 'adapters/antigravity/test/fixtures/desktop-multitool/transcript-1.jsonl'),
     log,
   );
-  await cli('setup', '--workspace', workspace); // Live capture starts with Chat Memory only.
+  await cli('setup', '--workspace', workspace, ...setup); // Start with Chat Memory only.
   const event = {
     conversationId: session,
     workspacePaths: [workspace],
@@ -93,17 +100,19 @@ export async function dayTwo({
       ['--import', 'tsx', join(repo, 'agents/asset-import.ts'), ...importArgs, ...args],
       { cwd: join(repo, 'MemoryCore') },
     );
-  const preview = JSON.parse(await importer('--dry-run', '--extract', 'both'));
+  const preview = JSON.parse(await cli('import', '--workspace', workspace, '--session', session, '--dry-run', '--extract', 'both'));
   assert.deepEqual([preview.sessions[0].chat, preview.sessions[0].skill], [2, 4]);
+  assert.deepEqual(JSON.parse(await importer('--dry-run', '--extract', 'both')).sessions, preview.sessions);
   await pipe('hook.mjs', JSON.stringify(event));
-  assert.equal(JSON.parse(await cli('flush', '--session', session)).status, 'empty');
+  assert.equal(JSON.parse(await cli('flush', '--workspace', workspace, '--session', session)).status, 'empty');
   const backfill = JSON.parse(await importer('--extract', 'skill'));
   assert.equal(backfill.sessions[0].confirmed, 4);
-  const repeated = JSON.parse(await cli('sync', '--session', session, '--extract', 'both'));
+  const repeated = JSON.parse(await cli('sync', '--workspace', workspace, '--session', session, '--extract', 'both'));
   assert.equal(JSON.parse(await importer('--extract', 'both')).sessions[0].skipped, 6);
   assert.equal(repeated.sessions[0].skipped, 6);
   const freshCache = join(home, 'replay');
   const secondEnv = { ...env, TDAI_AGY_STATE_DIR: freshCache };
+  await command(process.execPath, [join(src, 'src/manage.mjs'), 'setup', ...setup], { env: secondEnv });
   for (const mode of ['memory', 'skill', 'both'])
     await command(
       process.execPath,
@@ -117,7 +126,7 @@ export async function dayTwo({
     agent_id: agent,
   });
   assert.equal(query.messages.length, 2);
-  const flushed = JSON.parse(await cli('flush', '--session', session));
+  const flushed = JSON.parse(await cli('flush', '--workspace', workspace, '--session', session));
   const archive = JSON.parse(await readFile(join(work, 'data', flushed.archive_key), 'utf8'));
   const calls = archive.messages.filter((m) => m.role === 'tool_call');
   assert.equal(calls.length, 2);
@@ -128,7 +137,6 @@ export async function dayTwo({
   console.log(
     'PASS install / upgrade / doctor / import / replay / flush: two L0 messages and two tool pairs',
   );
-
   const identity = { team_id: team, agent_id: agent, user_id: user };
   async function ks(path, body) {
     const res = await fetch(knowledge + '/v3/' + path, {
@@ -219,20 +227,38 @@ export async function dayTwo({
   }
   assert.ok(seeded);
   const fresh = { ...event, conversationId: randomUUID() };
-  const startup = await pipe('hook.mjs', JSON.stringify({ ...fresh, hookEventName: 'SessionStart' }));
-  assert.match(JSON.stringify(startup), /glacier project profile/);
-  assert.match(JSON.stringify(startup), /colors.md/);
-  const turn = await pipe(
-    'hook.mjs',
-    JSON.stringify({
-      ...fresh,
-      hookEventName: 'PreInvocation',
-      invocationNum: 0,
-      lastUserInput: 'glacier',
-    }),
-  );
-  assert.match(JSON.stringify(turn), /Use glacier blue/);
-  assert.match(JSON.stringify(turn), /glacier-guide/);
+  const bound = { team_id: team, agent_id: agent, session_id: 'agy-' + fresh.conversationId };
+  await native('binding/resolve', bound);
+  const background = await native('context', { ...bound, phase: 'startup' });
+  assert.match(background.profile.content, /glacier project profile/);
+  assert.match(JSON.stringify(background.scenarios), /colors.md/);
+  console.log('PASS authorized L2/L3 content at Panel');
+  const measure = process.argv.includes('--hook-perf');
+  const samples = { SessionStart: [], PreInvocation: [] };
+  for (let i = 0; i < (measure ? 20 : 1); i++) {
+    const conversationId = i ? randomUUID() : fresh.conversationId;
+    const invoke = async (hookEventName, fields = {}) => {
+      const input = JSON.stringify({ ...fresh, conversationId, hookEventName, ...fields });
+      const start = performance.now();
+      const output = await pipe('hook.mjs', input);
+      samples[hookEventName].push(Math.ceil(performance.now() - start));
+      return JSON.stringify(output);
+    };
+    const startup = await invoke('SessionStart');
+    assert.match(startup, /glacier project profile/);
+    assert.match(startup, /colors.md/);
+    const turn = await invoke('PreInvocation', { invocationNum: 0, lastUserInput: 'glacier' });
+    assert.match(turn, /Use glacier blue/);
+    assert.match(turn, /glacier-guide/);
+  }
+  if (measure) {
+    for (const [name, timings] of Object.entries(samples)) {
+      const sorted = timings.toSorted((a, b) => a - b);
+      const p95 = sorted[Math.ceil(0.95 * sorted.length) - 1];
+      console.log(name, 'wall ms', JSON.stringify(timings), 'p95', p95);
+      assert.ok(p95 <= (name === 'SessionStart' ? 2000 : 1000), name + ' over budget');
+    }
+  }
 
   const rpc = async (method, params = {}) =>
     (await pipe('mcp.mjs', JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\n'))[0].result;
@@ -251,7 +277,7 @@ export async function dayTwo({
     ['kb_read', { asset_id: wiki, tool: 'read_page', params: { refs: ['guide.md'] } }, /glacier blue/],
     ['kb_read', { asset_id: graph, tool: 'callers', params: { symbol: 'chooseColor' } }, /paint/],
   ];
-  const evidence = { tools: names, calls: [] };
+  const evidence = { tools: names, calls: [], ...(measure ? { hook_ms: samples } : {}) };
   for (const [name, args, expected] of tests) {
     const result = await rpc('tools/call', { name, arguments: args });
     assert.ok(!result.isError, JSON.stringify(result));
@@ -259,6 +285,29 @@ export async function dayTwo({
     evidence.calls.push({ name, args, text: result.content[0].text });
     console.log('PASS MCP', name, JSON.stringify(args), result.content[0].text.slice(0, 500));
   }
+  const race = randomUUID();
+  const raceLog = log.replace(session, race);
+  await mkdir(dirname(raceLog), { recursive: true });
+  await copyFile(log, raceLog);
+  const raceEvent = JSON.stringify({ ...event, conversationId: race, transcriptPath: raceLog });
+  const replay = () => command(process.execPath, [
+    join(src, 'src/manage.mjs'), 'import', '--workspace', workspace, '--session', race, '--extract', 'memory',
+  ], { timeout: 150000 }); // Allow the full 60s lease plus backoff and I/O.
+  // A losing Stop can receive IN_PROGRESS. Sync must converge on the committed IDs.
+  const outcomes = await Promise.allSettled([pipe('hook.mjs', raceEvent), pipe('hook.mjs', raceEvent), replay()]);
+  for (const result of outcomes) if (result.status === 'rejected')
+    assert.match(result.reason.stdout || result.reason.message, /IN_PROGRESS/);
+  const replayed = JSON.parse(await replay());
+  assert.deepEqual(replayed.summary, { scanned: 2, confirmed: 0, skipped: 2, pending: 0, errors: 0 });
+  const raced = await coreCall('/v3/conversation/query', {
+    team_id: team, user_id: user, agent_id: agent, session_id: 'agy-' + race,
+  });
+  assert.equal(raced.messages.length, 2);
+  console.log('PASS simultaneous Stop, Stop and import. L0 rows:', raced.messages.length);
+
+  await cli('uninstall', '--workspace', workspace);
+  if (process.env.TDAI_TEST_EVIDENCE)
+    await writeFile(process.env.TDAI_TEST_EVIDENCE, JSON.stringify(evidence, null, 2));
   if (process.env.TDAI_TEST_HOST_DISCOVERY === 'true') {
     // The CLI writes the tool schemas it discovers before any model response.
     const dir = join(home, '.gemini', 'antigravity-cli', 'mcp', 'tdam_mem');
@@ -292,10 +341,9 @@ export async function dayTwo({
     evidence.hostTools = schemas.map((t) => t.name).sort();
     assert.deepEqual(evidence.hostTools, [...names].sort());
     await cli('uninstall');
+    if (process.env.TDAI_TEST_EVIDENCE)
+      await writeFile(process.env.TDAI_TEST_EVIDENCE, JSON.stringify(evidence, null, 2));
     console.log('PASS actual agy CLI tool catalog:', evidence.hostTools.join(', '));
   }
-  if (process.env.TDAI_TEST_EVIDENCE)
-    await writeFile(process.env.TDAI_TEST_EVIDENCE, JSON.stringify(evidence, null, 2));
-  await cli('uninstall', '--workspace', workspace);
   console.log('PASS candidate tools:', names.join(', '));
 }

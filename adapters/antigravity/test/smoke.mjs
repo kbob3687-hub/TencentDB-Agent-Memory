@@ -12,6 +12,8 @@ import { transcriptMessages } from '../src/transcript.mjs';
 import { withNativeTestbed } from '../../../MemoryCore/scripts/test-antigravity-http.mjs';
 
 const modelRecall = process.argv.includes('--model-recall');
+if (process.argv.includes('--hook-perf') && !process.argv.includes('--day2'))
+  throw Error('Use --day2 --hook-perf to run the timed recall checks');
 if (modelRecall && !process.env.TDAI_TEST_LLM_BASE_URL)
   throw Error('Set TDAI_TEST_LLM_BASE_URL to a local inference server');
 await withNativeTestbed({
@@ -56,6 +58,8 @@ await withNativeTestbed({
     firstSession,
     enqueued,
   }) => {
+    const plugin = process.env.TDAI_TEST_CANDIDATE_DIR || join(repo, 'adapters/antigravity');
+    const hook = resolve(plugin, 'src/hook.mjs');
     let session = randomUUID();
     const target = () => ({
       team_id: team.team_id,
@@ -91,7 +95,8 @@ await withNativeTestbed({
         const conversations = [...new Set(payloads.map((e) => e.conversationId))];
         assert.equal(conversations.length, 2);
         for (const [i, id] of conversations.entries()) {
-          const logs = join(home, '.gemini', 'antigravity', 'brain', id, '.system_generated', 'logs');
+          const host = i === 0 ? 'antigravity' : 'antigravity-ide';
+          const logs = join(home, '.gemini', host, 'brain', id, '.system_generated', 'logs');
           await mkdir(logs, { recursive: true });
           const transcriptPath = join(logs, 'transcript_full.jsonl');
           await copyFile(join(sample, 'transcript-' + (i + 1) + '.jsonl'), transcriptPath);
@@ -133,7 +138,7 @@ await withNativeTestbed({
         const expected = await Array.fromAsync(transcriptMessages(stop.transcriptPath));
         assert.ok(expected.length);
         for (const payload of [...group, stop]) {
-          const child = spawn(process.execPath, [resolve(repo, 'adapters/antigravity/src/hook.mjs')], {
+          const child = spawn(process.execPath, [hook], {
             env: hookEnv,
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
@@ -190,7 +195,9 @@ await withNativeTestbed({
       // Workspace hooks only apply in this disposable workspace.
       const dir = join(work, 'workspace');
       await mkdir(join(dir, '.agents'), { recursive: true });
-      const command = 'node "' + resolve(repo, 'adapters/antigravity/src/hook.mjs') + '"';
+      const home = join(work, 'cli-home');
+      await mkdir(home, { recursive: true });
+      const command = 'node "' + hook + '"';
       const handler = [{ type: 'command', command, timeout: 20 }];
       const hooks = { archive: { SessionStart: handler, PreInvocation: handler, Stop: handler } };
       if (stopBeforeModel) {
@@ -221,13 +228,13 @@ await withNativeTestbed({
       ];
       hooks.probe = { SessionStart: probe, PreInvocation: probe, Stop: probe };
       await writeFile(join(dir, '.agents/hooks.json'), JSON.stringify(hooks));
-      async function turn(text, previous) {
+      async function turn(text, previous, retries = 2) {
         const args = ['--print', text, '--print-timeout', '45s', '--output-format', 'json'];
         if (previous) args.push('--conversation', previous);
         const cli = spawn('agy', args, {
           cwd: dir,
           windowsHide: true,
-          env: { ...hookEnv, AGY_PROBE_DIR: probeDir },
+          env: { ...hookEnv, HOME: home, USERPROFILE: home, AGY_PROBE_DIR: probeDir },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let output = '';
@@ -237,7 +244,14 @@ await withNativeTestbed({
         cli.stderr.resume();
         await once(cli, 'close');
         const result = JSON.parse(output);
-        assert.ok(result.conversation_id);
+        // Only retry the host's pre-session connectivity failure. Never replay a
+        // turn with an assigned ID: its Stop may already have been delivered.
+        if (!result.conversation_id && !result.num_turns && retries > 0 &&
+            /Eligibility check failed:.*(?:EOF|timed out|timeout)/i.test(result.error)) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          return turn(text, previous, retries - 1);
+        }
+        assert.ok(result.conversation_id, result.error || 'CLI did not start a conversation');
         if (previous) assert.equal(result.conversation_id, previous);
         if (stopBeforeModel) assert.equal(result.usage?.output_tokens ?? 0, 0);
         return result.conversation_id;
@@ -301,6 +315,7 @@ await withNativeTestbed({
         native,
         hookEnv: { ...hookEnv, TDAI_AGENT_ID: isolated.agent_id },
         target: { ...target(), agent_id: isolated.agent_id },
+        otherTarget: target(),
       });
     }
     if (knowledge) {
