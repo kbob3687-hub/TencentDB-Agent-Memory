@@ -7,7 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile, lstat, realpath } 
 import { spawnSync } from 'node:child_process';
 import { profile, profilePath, post, readBudgets, readTarget, target, uuid } from './client.mjs';
 import { logs, archive } from './archive.mjs';
-import { checkSession, isolated, pending } from './state.mjs';
+import { checkRuntime, checkSession, isolated, pending } from './state.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = [
@@ -67,6 +67,7 @@ async function install(command, dest, workspace) {
   }
 }
 export async function manage(argv) {
+  checkRuntime();
   const [command, ...args] = argv;
   const { values: v } = parseArgs({
     args,

@@ -1,5 +1,5 @@
 import { profile, post, assets, matchingSkills, target } from './client.mjs';
-import { checkSession } from './state.mjs';
+import { checkRuntime, checkSession } from './state.mjs';
 
 function inject(parts) {
   const data = parts.filter(Boolean).join('\n').trim();
@@ -123,6 +123,7 @@ async function run(input) {
 }
 let result = {};
 try {
+  checkRuntime();
   let input = '';
   for await (const bytes of process.stdin.setEncoding('utf8')) input += bytes;
   result = (await run(JSON.parse(input))) ?? {};

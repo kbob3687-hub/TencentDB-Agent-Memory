@@ -11,6 +11,28 @@ import { once } from 'node:events';
 import { post } from '../src/client.mjs';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
+test('incompatible Node runtimes get actionable diagnostics without breaking the Hook protocol', () => {
+  for (const flags of [
+    ['--no-experimental-sqlite'],
+    ['--import', 'data:text/javascript,Map.groupBy=undefined'],
+  ]) {
+    const run = (script, ...args) => spawnSync(process.execPath, [...flags, join(src, script), ...args], {
+      input: '{}', encoding: 'utf8', windowsHide: true,
+    });
+    const hook = run('hook.mjs');
+    const cli = run('manage.mjs', 'doctor');
+    for (const result of [hook, cli]) {
+      assert.match(result.stderr, /Node\.js 24/);
+      assert.ok(result.stderr.includes(process.version));
+      assert.doesNotMatch(result.stderr, /ERR_UNKNOWN_BUILTIN_MODULE|at ModuleLoader/);
+    }
+    assert.equal(hook.status, 0);
+    assert.equal(hook.stdout, '{}');
+    assert.equal(cli.status, 1);
+    assert.equal(cli.stdout, '');
+  }
+});
+
 test('stdio discovery works before configuration and tool failures stay in the protocol', () => {
   const requests = [
     { id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },

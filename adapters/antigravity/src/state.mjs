@@ -1,10 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { post, stateDir } from './client.mjs';
 
 const file = join(stateDir, 'confirmed.sqlite');
+// Static node:sqlite imports fail before the Hook can return an empty response.
+export function checkRuntime() {
+  const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync;
+  if (typeof DatabaseSync !== 'function' || typeof Map.groupBy !== 'function') {
+    throw Error(
+      `Node.js ${process.version} lacks node:sqlite or Map.groupBy. Use Node.js 24 with SQLite enabled on the host PATH and restart Antigravity.`,
+    );
+  }
+  return DatabaseSync;
+}
+
 export function digest(...values) {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
@@ -12,6 +22,7 @@ export function digest(...values) {
 // Only writers migrate a legacy file. Once migrated, a turn can verify its
 // caller on a read-only connection without queuing behind a Stop transaction.
 export function openState({ readOnly = false } = {}) {
+  const DatabaseSync = checkRuntime();
   if (!readOnly) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file, { readOnly });
   try {
