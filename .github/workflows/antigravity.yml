@@ -42,6 +42,14 @@ jobs:
         working-directory: MemoryCore
       - run: node --import tsx scripts/test-antigravity-state.ts --mongo
         working-directory: MemoryCore
+      - name: Verify Skill worker contention and recovery
+        run: node --import tsx scripts/test-antigravity-workers.mjs
+        working-directory: MemoryCore
+      # smoke.mjs reuses the HTTP testbed without the Core crash/restart scenarios.
+      - name: Verify HTTP replay after Core restart with SQLite
+        run: node MemoryCore/scripts/test-antigravity-http.mjs
+      - name: Verify HTTP replay after Core restart with MongoDB
+        run: node MemoryCore/scripts/test-antigravity-http.mjs --mongo
       - name: Extract plugin from the tested commit
         run: |
           python3 adapters/antigravity/package.py dist
