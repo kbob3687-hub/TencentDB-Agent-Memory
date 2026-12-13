@@ -1,17 +1,25 @@
 # Antigravity 原生插件验收记录
 
-2026-12-12 初测，2026-12-13 六项 P0 复验 · [三天路线图](roadmap.zh-CN.md) · [架构第 9 节](architecture.zh-CN.md#9-合并验收) · [中文安装](README_CN.md) · [English](README.md) · [历史导入](asset-import.md)
+2026-12-12 初测，2026-12-13 六项 P0 与两项 P1 复验 · [三天路线图](roadmap.zh-CN.md) · [架构第 9 节](architecture.zh-CN.md#9-合并验收) · [中文安装](README_CN.md) · [English](README.md) · [历史导入](asset-import.md)
 
-**候选包**　[面板下载 tdam-0.2.0.zip](../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip)，协议 1。初次复验的基线为 `codex/antigravity-native` 的 `e500c37ac062` 加未提交的工作区改动。当时的构建输出中 `commit` 为 `null`。版本号相同，升级、降级记录按哈希区分。
+**候选包**　[面板下载 tdam-0.2.0.zip](../../MemoryPanel/web/public/downloads/tdam-0.2.0.zip)，协议 1。P0 初次复验的基线为 `codex/antigravity-native` 的 `e500c37ac062` 加未提交的工作区改动。当时的构建输出中 `commit` 为 `null`。版本号相同，升级、降级记录按哈希区分。
 
-**提交后复核**　从提交 `6a8c19c1fb21` 执行 `python adapters/antigravity/package.py dist --check-panel`，产物与面板下载包的 SHA-256 一致。Windows 上再次运行 agy 严格校验和解析、候选包、导入、恢复、分发测试，校验通过，测试 27/27 通过。
+**P0 提交后复核**　从提交 `6a8c19c1fb21` 执行 `python adapters/antigravity/package.py dist --check-panel`，产物与面板下载包的 SHA-256 一致。Windows 上再次运行 agy 严格校验和解析、候选包、导入、恢复、分发测试，校验通过，测试 27/27 通过。
 
 | 文件 | SHA-256 |
 |---|---|
-| 12 月 13 日六项 P0 修复版（当前下载） | `83ed38e675a9d485c10b29bd0b284051e847c9d99e8350726d8f70b68583ab3c` |
+| 12 月 13 日 P1 与工作区配置修复版（当前下载） | `dae098aadeb6e1471ab72298a65ff5a7551e0ce3a207baee62d38caf40045c96` |
+| 12 月 13 日六项 P0 修复版 | `83ed38e675a9d485c10b29bd0b284051e847c9d99e8350726d8f70b68583ab3c` |
 | 12 月 13 日前一版 | `304b8aa0c74e0ee34fc6331536769ebc3552e5cc741ddccc171da52996313a46` |
 | 12 月 12 日第三天初测包 | `2b20246752002a8f3fd496b6282e8d3f765ae0db67efd150c9d56c5cb626224f` |
 | 第二天 e500c37ac062 | `e4dd2e1e90546bcdf636206efbfc6b9a0bdc7dd6e614c69e428a6997507769be` |
+
+## 2026-12-13 两项 P1 与分发复验
+
+- **Skill 采集**　使用合成日志验证 `read_file`、`run_command`、`edit_file`、`write_file`、`grep_search` 的参数和结果配对。覆盖按 ID 乱序返回、无 ID 的连续结果、未允许工具、缺失正文和错误配对。真实 Stop 子进程向回环测试服务发送了四条新增工具事件，Chat 收到零条工具事件。重放导入跳过四条。新增工具尚未逐项在桌面宿主实测。[解析回归](../../adapters/antigravity/test/transcript.test.mjs) · [通道与重放](../../adapters/antigravity/test/recovery.test.mjs)
+- **共享资产**　路由测试注入可见性查询抛出的 `asset_not_found`，修复前得到 HTTP 500。修复后可见性、来源解析及所有者查询中的已知失效情形均返回 `403 ASSET_NOT_BOUND`。自动召回保留自身命中，未知存储异常仍按服务错误处理，客户端看不到内部错误文本。[Core 召回契约](../../MemoryCore/scripts/test-antigravity-context.mjs) 6/6 通过。
+- **安装及升级**　从 `709047bdce6d` 运行 `python adapters/antigravity/package.py dist --check-panel`，产物与面板 ZIP 一致。Windows 上 agy 1.5.30 严格校验通过，插件、恢复、导入及分发测试共 29/29 通过。工作区目录联接与真实路径都遵守关闭采集的配置。用解压后的 ZIP 运行 `smoke.mjs --fixture`，通过本地 Panel 和 SQLite Core 验证共享读取、撤权及三组 Stop 重放。
+- **面板安装指南**　在独立临时目录执行 `npm ci`，不依赖父级 Node 类型声明。面板 Web 测试 15/15 通过，包括用下载包执行复制的指令。`tsc && vite build` 通过，`dist/downloads` 中 ZIP 的哈希与上表当前下载一致。
 
 ## 2026-12-13 六项 P0 修复后复验
 
