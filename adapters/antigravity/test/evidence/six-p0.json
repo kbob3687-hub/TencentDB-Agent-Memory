@@ -1,0 +1,205 @@
+{
+  "date": "2026-12-13",
+  "git_base": "e500c37ac06230297bedd6a079b7908f275fa6e0",
+  "worktree": true,
+  "zip_sha256": "83ed38e675a9d485c10b29bd0b284051e847c9d99e8350726d8f70b68583ab3c",
+  "zip_tests": {
+    "Windows": {
+      "runtime": "win32 v24.14.1 agy 1.5.30",
+      "passed": 27,
+      "failed": 0,
+      "stop_ms_24000_confirmed_dual_channel": [
+        5718,
+        520,
+        489
+      ]
+    },
+    "WSL Ubuntu": {
+      "runtime": "linux v24.14.1 agy 1.5.29",
+      "passed": 27,
+      "failed": 0,
+      "stop_ms_24000_confirmed_dual_channel": [
+        2633,
+        508,
+        522
+      ]
+    }
+  },
+  "local_recall": {
+    "conditions": "Windows, isolated Node processes, synthetic events, loopback HTTP Panel, SQLite Core with seeded L1 FTS and Knowledge. Verify profile and scene on startup, L1 and Skill on turn. p95 nearest rank.",
+    "SessionStart": {
+      "ms": [
+        581,
+        683,
+        749,
+        902,
+        645,
+        477,
+        459,
+        385,
+        565,
+        478,
+        685,
+        476,
+        410,
+        421,
+        450,
+        477,
+        487,
+        350,
+        584,
+        648
+      ],
+      "n": 20,
+      "p50": 482.5,
+      "p95": 749,
+      "max": 902
+    },
+    "PreInvocation": {
+      "ms": [
+        419,
+        690,
+        478,
+        838,
+        567,
+        299,
+        386,
+        263,
+        275,
+        281,
+        393,
+        304,
+        271,
+        333,
+        282,
+        282,
+        275,
+        366,
+        438,
+        391
+      ],
+      "n": 20,
+      "p50": 349.5,
+      "p95": 690,
+      "max": 838
+    }
+  },
+  "cli_discovery": [
+    "chat_find",
+    "kb_list",
+    "kb_read",
+    "kb_tools",
+    "mem_find",
+    "scene_read",
+    "skill_find",
+    "skill_read",
+    "status"
+  ],
+  "stdio_calls": [
+    "status",
+    "mem_find",
+    "chat_find",
+    "scene_read",
+    "skill_find",
+    "skill_read",
+    "skill_read",
+    "kb_list",
+    "kb_tools",
+    "kb_read",
+    "kb_read"
+  ],
+  "live": [
+    "PASS shared L1/L2/L3 automatic recall, explicit read, denied source write and revoked reads",
+    "PASS live CLI: distinct user steps [ 0, 3, 5 ] confirmed L0 rows 3 final Stop snapshot complete, Core L1 enqueued",
+    "PASS five Panel HTTP contracts including archived Skill buffer with SQLite metadata, duplicate ID, conflict and denied writer"
+  ],
+  "fixture": [
+    "PASS shared L1/L2/L3 automatic recall, explicit read, denied source write and revoked reads",
+    "PASS per-session Stop replay: 2 confirmed L0 rows, 1 assistant",
+    "PASS per-session Stop replay: 2 confirmed L0 rows, 1 assistant",
+    "PASS per-session Stop replay: 4 confirmed L0 rows, 2 assistant",
+    "PASS five Panel HTTP contracts including archived Skill buffer with SQLite metadata, duplicate ID, conflict and denied writer"
+  ],
+  "http": [
+    "PASS shared L1/L2/L3 automatic recall, explicit read, denied source write and revoked reads",
+    "PASS Core SIGKILL + restart, 4 concurrent appends, replay of confirmed prefix",
+    "PASS chat L0 rows before/after retry: claimed 0/1, written 1/2, committed 1/1 (original ID)",
+    "PASS Skill messages before/after retry: claimed pair 0/2, written 1/2, committed 1/1",
+    "PASS five Panel HTTP contracts including archived Skill buffer with SQLite metadata, duplicate ID, conflict and denied writer"
+  ],
+  "mongo": [
+    "PASS shared L1/L2/L3 automatic recall, explicit read, denied source write and revoked reads",
+    "PASS Core SIGKILL + restart, 4 concurrent appends, replay of confirmed prefix",
+    "PASS chat L0 rows before/after retry: claimed 0/1, written 1/2, committed 1/1 (original ID)",
+    "PASS Skill messages before/after retry: claimed pair 0/2, written 1/2, committed 1/1",
+    "PASS five Panel HTTP contracts including archived Skill buffer with MongoDB metadata, duplicate ID, conflict and denied writer"
+  ],
+  "state": [
+    "PASS 60 workers, one failure per window, independent instances and recovery",
+    "PASS SQLite receipts, contention, TTL, crash windows, migration and reopen",
+    "PASS MongoDB receipts, contention, TTL, crash windows, migration"
+  ],
+  "context": [
+    "✔ a slow HTTP embedding is cancelled, both FTS partitions survive and use one embedding request (1419.9834ms)",
+    "✔ a late non-cancellable embedding cannot launch vector work after deadline (326.4923ms)",
+    "✔ a missing or orphaned source fails closed, keeping the local context usable (5.0071ms)",
+    "✔ large catalog discovers shared memory independently of Skills and rechecks current access (4.593ms)"
+  ],
+  "core-vitest": "Tests  16 passed",
+  "panel-tests": "Tests  35 passed",
+  "web": "Tests  15 passed",
+  "core_tsc_comparison": {
+    "compare": [
+      "MemoryCore/src/core/skill/conversation-add/worker-pool.ts",
+      "MemoryCore/src/core/store/embedding.ts",
+      "MemoryCore/src/core/tools/l1-candidate-recall.ts",
+      "MemoryCore/src/core/tools/memory-search.ts",
+      "MemoryCore/src/gateway/antigravity.ts",
+      "MemoryCore/src/gateway/server.ts",
+      "MemoryCore/src/gateway/v2-router.ts"
+    ],
+    "headErrors": 77,
+    "worktreeErrors": 77,
+    "added": 0,
+    "removed": 0
+  },
+  "cli_extraction_fixture": {
+    "model": "Fixed loopback response, no inference",
+    "distinct_cli_sessions": true,
+    "injected": true,
+    "private_matches": 0,
+    "timings": [
+      {
+        "event": "SessionStart",
+        "ms": 411
+      },
+      {
+        "event": "PreInvocation",
+        "ms": 334
+      },
+      {
+        "event": "Stop",
+        "ms": 454
+      },
+      {
+        "event": "SessionStart",
+        "ms": 321
+      },
+      {
+        "event": "PreInvocation",
+        "ms": 241
+      },
+      {
+        "event": "Stop",
+        "ms": 397
+      }
+    ]
+  },
+  "not_verified": [
+    "real model extraction on this ZIP",
+    "public HTTPS latency",
+    "interactive standalone IDE and App",
+    "macOS",
+    "remote CI"
+  ]
+}
