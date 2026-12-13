@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -1198,6 +1198,7 @@ export async function uploadSession(client: PanelClient, ctx: WriteCtx, input: S
 interface CliOpts {
   command: 'import';
   dryRun?: boolean;
+  skillsDir?: string;
   agentId?: string;
   teamId?: string;
   teamName?: string;
@@ -1240,16 +1241,21 @@ function parseCli(argv: string[]): CliOpts {
       yes: { type: 'boolean' },
       extract: { type: 'string', default: 'both' },
       source: { type: 'string', default: 'auto' },
-      'dry-run': { type:'boolean' },
+      'dry-run': { type: 'boolean' },
+      'skills-dir': { type: 'string' },
     },
   });
   const command: CliOpts['command'] = 'import';
+  if (!['memory', 'skill', 'both'].includes(values.extract!)) {
+    throw new Error('Expected --extract memory, skill or both');
+  }
 
   const target = values.target === 'team' ? 'team' : 'agent';
   const yes = values.y === true || values.yes === true;
   return {
     command,
-    dryRun:values['dry-run'],
+    dryRun: values['dry-run'],
+    skillsDir: values['skills-dir'],
     agentId: values['agent-id'],
     teamId: values['team-id'],
     teamName: values['team-name'],
@@ -1352,25 +1358,91 @@ async function selectItems<T>(
   return items;
 }
 
+async function importAntigravity(opts: CliOpts): Promise<void> {
+  if (opts.target !== 'agent' || opts.agentName || opts.teamName)
+    throw new Error('Use a fixed Antigravity profile or specify --team-id and --agent-id');
+  if (opts.agentId) process.env.TDAI_AGENT_ID = opts.agentId;
+  if (opts.teamId) process.env.TDAI_TEAM_ID = opts.teamId;
+  if (!process.env.TDAI_PANEL_URL) process.env.TDAI_PANEL_URL = process.env.PANEL_URL || '';
+  const { manage } = await import('../adapters/antigravity/src/manage.mjs');
+  const { profile } = await import('../adapters/antigravity/src/client.mjs');
+  const workspace = opts.workspace ? realpathSync(workspaceRoot(opts)!) : undefined;
+  const scope = workspace ? ['--workspace', workspace] : [];
+  const cfg = await profile(workspace, { local: opts.dryRun }).catch((err) => {
+    if (opts.dryRun && err.message === 'Missing Panel profile or TDAI_USER_KEY') return null;
+    throw err;
+  });
+  const target = cfg && { service: cfg.service, team: cfg.team, agent: cfg.agent, task: cfg.task };
+  let items: ScannedSkill[] = [];
+  if (opts.skillsDir) {
+    const root = realpathSync(opts.skillsDir);
+    if (!statSync(root).isDirectory()) throw new Error('Invalid --skills-dir');
+    if (!opts.dryRun && !opts.yes && !process.stdin.isTTY)
+      throw new Error('Use --yes to confirm standalone Skill upload');
+    // A selected Skill directory must not pull in files from linked directories.
+    if (readdirSync(root, { withFileTypes: true, recursive: true }).some((e) => e.isSymbolicLink()))
+      throw new Error('Linked files are not supported in --skills-dir');
+    items = collectSkillDirs('antigravity', [root]);
+  }
+  let ids = opts.sessions;
+  if (!ids && !opts.skillsDir && !opts.dryRun && !opts.yes) {
+    if (!process.stdin.isTTY || !opts.interactive)
+      throw new Error('Select --sessions UUID or confirm all sessions with --yes');
+    const preview = await manage(['import', ...scope, '--all', '--extract', opts.extract, '--dry-run']);
+    const selected = await selectItems<{ id: string; chat: number; skill: number }>(
+      `Antigravity → ${cfg.agent}`, preview.sessions, (s) => s.id,
+      (s) => `Chat Memory ${s.chat} / Skill ${s.skill}`, true,
+    );
+    if (!selected.length) return;
+    ids = selected.map((s) => s.id).join(',');
+  }
+  // A standalone Skill directory never implies permission to send all home conversations.
+  const result = ids || !opts.skillsDir
+    ? await manage(['import', ...scope, '--extract', opts.extract,
+        ...(ids ? ['--session', ids] : ['--all']), ...(opts.dryRun ? ['--dry-run'] : [])])
+    : { dry_run: !!opts.dryRun, sessions: [], errors: [] };
+  const skills: { name: string; resources: number; status: string }[] = [];
+  if (opts.skillsDir) {
+    const selected = opts.dryRun ? items : await selectItems(
+      `Skill → ${cfg.agent}`, items, (s) => s.name, (s) => skillDescription(s.content), !opts.yes,
+    );
+    const client = !opts.dryRun && selected.length
+      ? new PanelClient({ panelUrl: cfg.panel, serviceId: cfg.service, userKey: cfg.key })
+      : undefined;
+    const userId = client && await resolveUserId(client, cfg.key);
+    if (client && userId)
+      await resolveAgent(client, { userId, teamId: cfg.team, agentId: cfg.agent });
+    for (const skill of selected) {
+      let status = 'preview';
+      if (client && userId) {
+        try {
+          const uploaded = await uploadSkill(client, {
+            teamId: cfg.team, agentId: cfg.agent, target: 'agent', userId,
+          }, skill);
+          status = typeof uploaded === 'string' ? uploaded : 'oversized';
+        } catch {
+          status = 'failed';
+          process.exitCode = 1;
+        }
+      }
+      skills.push({ name: skill.name, resources: skill.resources.length, status });
+    }
+  }
+  console.log(JSON.stringify({ ...result, target, skills }));
+  if (result.errors.length) process.exitCode = 1;
+}
+
 async function main(): Promise<void> {
   const opts = parseCli(process.argv.slice(2));
   if (opts.envFile) loadEnvFile(opts.envFile);
   if (opts.userKey) process.env.TDAI_USER_KEY = opts.userKey;
-  if (opts.source === 'antigravity') {
-    if (!opts.sessions && !opts.yes && !opts.dryRun) throw new Error('Select --sessions UUID or confirm all sessions with --yes');
-    if (opts.target !== 'agent') throw new Error('Antigravity requires a fixed Agent binding');
-    if (opts.agentId) process.env.TDAI_AGENT_ID = opts.agentId;
-    if (opts.teamId) process.env.TDAI_TEAM_ID = opts.teamId;
-    if (!process.env.TDAI_PANEL_URL) process.env.TDAI_PANEL_URL = process.env.PANEL_URL || '';
-    const { manage } = await import('../adapters/antigravity/src/manage.mjs');
-    const args = ['import', '--extract', opts.extract, ...(opts.sessions ? ['--session', opts.sessions] : ['--all'])];
-    if (opts.workspace) args.push('--workspace', opts.workspace);
-    if (opts.dryRun) args.push('--dry-run');
-    console.log(JSON.stringify(await manage(args)));
+  KIND = resolveSource(opts.source, opts.workspace);
+  if (KIND === 'antigravity') {
+    await importAntigravity(opts);
     return;
   }
+  if (opts.skillsDir) throw new Error('--skills-dir requires --source antigravity');
   if (opts.dryRun) throw new Error('--dry-run currently supports --source antigravity');
-  KIND = resolveSource(opts.source, opts.workspace);
   const cfg = await loadConfigFromEnv(opts.interactive);
   const client = new PanelClient(cfg);
   // 单文件专属源：直接锁定为自身 KIND
@@ -2703,7 +2775,9 @@ function detectByCwdMarker(workspace?: string): string | undefined {
 /** auto：先检测「当前路径（cwd，或 --workspace 指定目录）」的项目专属目录，再回退到「家目录 / 环境变量」。 */
 export function resolveSource(source: string, workspace?: string): string {
   const s = (source || 'auto').trim();
-  if (s !== 'auto' && ADAPTERS[s]) return s;
+  if (s !== 'auto' && (s === 'antigravity' || ADAPTERS[s])) return s;
+  const installed = existsSync(join(projectCwd({ workspace }), '.agents/plugins/tdam/.tdam-install'));
+  if (installed && hasAntigravityHistory()) return 'antigravity';
   // 第一级：当前路径（cwd / --workspace）的项目专属 marker 目录
   const byCwd = detectByCwdMarker(workspace);
   if (byCwd) return byCwd;
@@ -2712,7 +2786,20 @@ export function resolveSource(source: string, workspace?: string): string {
     const a = ADAPTERS[k];
     if (a.detect && a.detect()) return k;
   }
+  if (hasAntigravityHistory()) return 'antigravity';
   return 'openclaw';
+}
+
+function hasAntigravityHistory(): boolean {
+  return ['antigravity-cli', 'antigravity', 'antigravity-ide'].some((host) => {
+    const root = join(home(), '.gemini', host, 'brain');
+    if (!existsSync(root)) return false;
+    return readdirSync(root).some((id) =>
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) &&
+      ['transcript_full.jsonl', 'transcript.jsonl'].some((file) =>
+        existsSync(join(root, id, '.system_generated', 'logs', file))),
+    );
+  });
 }
 
 function currentAdapter(): IdeAdapter {

@@ -1,0 +1,56 @@
+# 导入 Antigravity 历史
+
+[接入指南](README_CN.md) · [English](README.md#import-recover-and-roll-back)
+
+## 选择会话与目标
+
+App、CLI 和独立 IDE 分别扫描 `~/.gemini/antigravity/`、`~/.gemini/antigravity-cli/` 和 `~/.gemini/antigravity-ide/` 下的 `brain` 目录。显式导入和同步会核对整份日志，正常 Stop 只从有效检查点继续。遇到异常记录时查看 `status` 或 `doctor` 的 `isolated`，按通道和字节位置核实原因。修复后执行下方同步命令。未确认的网络写入单独列在 `pending`。
+
+选用与在线采集相同的 Panel 实例、账号、团队和 Agent。工作区安装时，以下每条包内命令都要加 `--workspace "PROJECT"`。它用于寻找本地档案。日志按当前系统用户的宿主目录扫描，工作区路径不会把扫描范围缩小到该项目。
+
+UUID 是原始会话 ID，不带 `agy-` 前缀。可在测试会话日志路径中确认，CLI 使用 `~/.gemini/antigravity-cli/brain/UUID/.system_generated/logs/`，桌面端使用 `~/.gemini/antigravity/brain/UUID/.system_generated/logs/`。只接受其中的 `transcript_full.jsonl` 或 `transcript.jsonl`。多个 ID 用逗号连接。仅在确实需要处理两个来源目录的所有会话时使用 `--all`。
+
+## 在解压目录执行
+
+```sh
+node src/manage.mjs import --session UUID --extract both --dry-run
+node src/manage.mjs import --session UUID --extract memory
+node src/manage.mjs import --session UUID --extract skill
+node src/manage.mjs sync --session UUID --extract both
+node src/manage.mjs flush --session UUID
+```
+
+- 第一步可在没有凭据、尚未安装插件时运行。预演只读本机日志，不发请求、不建立或推进确认库。它只报告可扫描的事件，无法预测远端已有多少条。
+- 第二步发送可见对话。第三步可稍后补做，另行发送 Skill 素材，包括经过筛选的文件读取调用和结果。显式导入独立于在线采集开关，可能上传文件内容。只需对话时选择 `memory`。
+- 第四步用于恢复。已确认事件返回原结果，重放不会重新生成事件 ID。最后一步可选，强制归档已接收的 Skill 素材。归档后是否产出 Skill 取决于后台提炼结果。
+
+## 从仓库运行
+
+用 Node.js 24 在完整仓库根目录执行。通用入口使用复数 `--sessions`，分发包使用单数 `--session`。以下命令采用工作区档案。
+
+```sh
+node agents/asset-import.ts --source antigravity --workspace "PROJECT" --sessions UUID --extract memory --dry-run
+node agents/asset-import.ts --source antigravity --workspace "PROJECT" --sessions UUID --extract memory
+node agents/asset-import.ts --source antigravity --workspace "PROJECT" --sessions UUID --extract skill
+```
+
+不指定会话时，交互终端可以选择具体会话。自动化全量发送需明确加 `--yes`。显式来源优先，通用 `.agents` 目录本身无法证明有 Antigravity 历史。请保留仓库中的 `adapters/antigravity`。每次按原始日志重扫，`--force` 不会绕过去重。
+
+独立的 Skill 目录单独指定。DIR 下每个子目录包含一份 `SKILL.md`，可带 `scripts`、`references`、`assets` 或 `agents` 资源目录。只选择已检查过的目录。下面的命令不扫描会话。实际导入复用 Panel 的 `/api/v1/skill/create`，同名跳过。
+
+```sh
+node agents/asset-import.ts --source antigravity --skills-dir "DIR" --dry-run
+node agents/asset-import.ts --source antigravity --skills-dir "DIR" --yes
+```
+
+## 核对结果与恢复
+
+`summary.scanned` 按会话、通道和事件位置计数，同一份日志出现在两个根目录只算一次。一个配对的工具调用和结果算一个 Skill 事件。实际导入时，`confirmed` 是新增，`skipped` 是本地确认或服务端判重，`pending` 是已扫描但未确认的有效事件，`errors` 是错误项数。独立 Skill 创建结果在 `skills` 中。遇到错误检查非零退出码及 `errors` 数组。半行和未结束的后台任务可在 `status.pending` 中继续等待。
+
+```sh
+node src/manage.mjs status --session UUID
+node src/manage.mjs doctor --session UUID
+node src/manage.mjs sync --session UUID --extract memory
+```
+
+保持原用户与绑定。服务端返回 `IN_PROGRESS` 时等占用到期，使用原日志重试。若数据已写入但去重记录尚未提交，过期重试可能产生一条重复。若已提交后丢失响应，重试会拿到原 ID。遇到 `BINDING_CONFLICT`、`ACCOUNT_CHANGED` 或 `EVENT_CONFLICT` 请先核对配置、原始日志及源会话。本地状态只保留确认摘要与待处理位置，丢失源文件后需先从备份恢复原日志。

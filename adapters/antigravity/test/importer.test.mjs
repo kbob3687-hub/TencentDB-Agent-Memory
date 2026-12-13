@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ADAPTERS, resolveSource } from '../../../agents/asset-import.ts';
+import { DEFAULT_SUPPORTED_AGENTS, isSupportedAgent } from '../../../MemoryProxy/src/supported-agents.ts';
+import { DEFAULT_SUPPORTED_AGENTS_FALLBACK } from '../../../MemoryCore/src/metadata/default-supported-agents.ts';
+
+function sandbox(t) {
+  const home = mkdtempSync(join(tmpdir(), 'tdam-import-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  return home;
+}
+
+test('all nine model proxy sources match Core, native capture stays separate', () => {
+  const names = ['claude-code', 'codebuddy', 'codex', 'workbuddy', 'dsh', 'opencode', 'pi', 'hermes', 'openclaw'];
+  assert.deepEqual(DEFAULT_SUPPORTED_AGENTS, DEFAULT_SUPPORTED_AGENTS_FALLBACK);
+  assert.deepEqual(DEFAULT_SUPPORTED_AGENTS.map((s) => s.agent_source), names);
+  assert.ok(names.every(isSupportedAgent));
+  assert.equal(isSupportedAgent('antigravity'), false);
+});
+
+test('the seven existing history adapters keep explicit selection and JSONL overrides', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'conversation.jsonl');
+  writeFileSync(file, '{"role":"user","content":"retained"}\n{"role":"assistant","content":"done"}\n');
+  const sources = ['claude-code', 'codebuddy', 'codex', 'workbuddy', 'dsh', 'hermes', 'openclaw'];
+  for (const kind of sources) {
+    assert.equal(resolveSource(kind, root), kind);
+    const sessions = ADAPTERS[kind].scanSessionsOverride(kind, file);
+    assert.deepEqual(sessions.map((s) => s.messages.map((m) => m.content)), [['retained', 'done']], kind);
+  }
+});
+
+test('preview distinguishes .agents from native history, detects IDE-only history, deduplicates three roots and reports invalid files', (t) => {
+  const home = sandbox(t);
+  const state = join(home, 'state');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TDAI_AGY_STATE_DIR: state };
+  for (const key of Object.keys(env)) if (key.startsWith('TDAI_') && key !== 'TDAI_AGY_STATE_DIR') delete env[key];
+  delete env.PANEL_URL;
+  const entry = fileURLToPath(new URL('../../../agents/asset-import.ts', import.meta.url));
+  function run(...args) {
+    return spawnSync(process.execPath, [entry, '--dry-run', ...args], { cwd: home, env, encoding: 'utf8' });
+  }
+  mkdirSync(join(home, '.agents'));
+  assert.equal(resolveSource('auto', home), 'codex');
+  assert.equal(resolveSource('antigravity', home), 'antigravity');
+  const id = randomUUID();
+  function transcript(host, session) {
+    const dir = join(home, '.gemini', host, 'brain', session, '.system_generated/logs');
+    mkdirSync(dir, { recursive: true });
+    return join(dir, 'transcript_full.jsonl');
+  }
+  const sample = new URL('./fixtures/desktop-multitool/transcript-1.jsonl', import.meta.url);
+  cpSync(sample, transcript('antigravity-ide', id));
+  assert.notEqual(run().status, 0, '.agents must not silently switch a Codex workspace');
+  const marker = join(home, '.agents/plugins/tdam');
+  mkdirSync(marker, { recursive: true });
+  writeFileSync(join(marker, '.tdam-install'), 'tdam\n');
+  const onlyIde = run('--extract', 'memory');
+  assert.equal(onlyIde.status, 0, onlyIde.stderr);
+  assert.equal(JSON.parse(onlyIde.stdout).summary.scanned, 2);
+  for (const app of ['antigravity', 'antigravity-cli']) cpSync(sample, transcript(app, id));
+  const r = run('--extract', 'both');
+  assert.equal(r.status, 0, r.stderr);
+  const preview = JSON.parse(r.stdout);
+  assert.deepEqual(preview.sessions, [{ id, chat: 2, skill: 4, confirmed: 0, skipped: 0 }]);
+  assert.equal(preview.summary.scanned, 6);
+  const broken = randomUUID();
+  writeFileSync(transcript('antigravity', broken), '{"secret":"do not echo"\n');
+  const bad = run('--source', 'antigravity', '--extract', 'memory');
+  assert.equal(bad.status, 1);
+  assert.doesNotMatch(bad.stdout + bad.stderr, /do not echo/);
+  const report = JSON.parse(bad.stdout);
+  assert.equal(report.summary.errors, 1);
+  assert.equal(report.summary.scanned, 2);
+  assert.equal(report.errors[0].id, broken);
+  const dir = join(home, 'skills', 'map');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), '---\nname: map\n---\nInstructions');
+  const standalone = run('--source', 'antigravity', '--skills-dir', join(home, 'skills'));
+  assert.equal(standalone.status, 0, standalone.stderr);
+  assert.deepEqual(JSON.parse(standalone.stdout).sessions, []);
+  assert.deepEqual(JSON.parse(standalone.stdout).skills, [{ name: 'map', resources: 0, status: 'preview' }]);
+  assert.equal(existsSync(state), false);
+  assert.equal(existsSync(join(home, '.asset-import-state.json')), false);
+});
+
+test('explicit standalone Skills verify ownership and use skill/create without uploading sessions', async (t) => {
+  const home = sandbox(t);
+  const root = join(home, 'skills');
+  mkdirSync(join(root, 'test-skill', 'references'), { recursive: true });
+  writeFileSync(join(root, 'test-skill', 'SKILL.md'), '# Test skill');
+  writeFileSync(join(root, 'test-skill', 'references', 'guide.md'), 'test reference');
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const bytes of req) text += bytes;
+    const data = JSON.parse(text);
+    calls.push({ url: req.url, data });
+    if (req.url === '/api/v1/meta/auth/verify')
+      return res.end(JSON.stringify({ code: 0, data: { user: { user_id: 'alice' } } }));
+    if (req.url === '/api/v1/meta/agent/get')
+      return res.end(JSON.stringify({ code: 0, data: { owner_user_id: 'alice', team_id: 'team' } }));
+    if (req.url === '/api/v1/skill/create')
+      return res.end(JSON.stringify({ code: calls.length === 3 ? 0 : 42201 }));
+    res.writeHead(400).end(JSON.stringify({ code: 400 }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const env = {
+    ...process.env, HOME: home, USERPROFILE: home, TDAI_AGY_STATE_DIR: join(home, 'state'),
+    TDAI_USER_KEY: 'test-key', TDAI_SERVICE_ID: 'service', TDAI_TEAM_ID: 'team', TDAI_AGENT_ID: 'agent',
+    TDAI_PANEL_URL: 'http://127.0.0.1:' + server.address().port,
+  };
+  const entry = fileURLToPath(new URL('../../../agents/asset-import.ts', import.meta.url));
+  for (const expected of ['created', 'skipped']) {
+    const { stdout } = await promisify(execFile)(process.execPath,
+      [entry, '--source', 'antigravity', '--skills-dir', root, '--yes'], { env, cwd: home, windowsHide: true });
+    const result = JSON.parse(stdout);
+    assert.deepEqual(result.sessions, []);
+    assert.equal(result.skills[0].status, expected);
+  }
+  assert.equal(calls.length, 6);
+  assert.equal(calls[2].data.agent_id, 'agent');
+  assert.equal(calls[2].data.resources[0].path, 'references/guide.md');
+});
