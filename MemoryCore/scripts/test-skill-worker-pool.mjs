@@ -4,8 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { LocalSkillAgentTaskQueue } from '../src/core/skill/conversation-add/agent-task-queue.ts';
 import { SkillWorkerPool } from '../src/core/skill/conversation-add/worker-pool.ts';
 
-// Match the concurrent workers seen during the CLI run. Only the instance
-// changes between the failing Agent and the control.
+// Only the instance changes between the failing Agent and the control.
 const queue = new LocalSkillAgentTaskQueue();
 const agent = { instance_id: 'one', space_id: 'space', user_id: 'user', team_id: 'team', agent_id: 'agent' };
 const attempts = { one: 0, two: 0 };
@@ -59,7 +58,7 @@ try {
 for (const sleepMs of [1, 180]) {
   const queue = new LocalSkillAgentTaskQueue();
   const release = Promise.withResolvers();
-  let clock = 0, reads = 0, contentions = 0;
+  let clock = 0, reads = 0, contentions = 0, errors = 0;
   const lock = queue.acquireExtractLock.bind(queue);
   queue.acquireExtractLock = async (...args) => {
     const handle = await lock(...args);
@@ -88,7 +87,7 @@ for (const sleepMs of [1, 180]) {
     await queue.enqueueAgent(agent);
     await until(() => reads === 2);
     assert.equal(contentions, 1);
-    assert.equal(errors, 1);
+    assert.equal(errors, 0);
     console.log('PASS fresh work starts immediately after a slow successful extraction');
   } finally {
     release.resolve();
